@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { demo, stress } from "../fixtures/dashboard.ts";
+import { dashboardHtml } from "../src/render/dashboard.ts";
+
+test("renders Japanese date, seven forecast cells and five subscription columns", () => {
+  const html = dashboardHtml(demo);
+  assert.match(html, /12月2日 水曜日/);
+  assert.match(html, /更新 2026\/12\/02 19:30/);
+  assert.match(html, /Vistink v0\.1\.0/);
+  assert.match(html, /¥33,600/);
+  assert.match(html, /\$25\.00/);
+  assert.equal(html.match(/class="day"/g)?.length, 7);
+  assert.equal(html.match(/class="renewal"/g)?.length, 5);
+  assert.doesNotMatch(html, /<script/);
+});
+
+test("keeps missing values and escapes untrusted display strings", () => {
+  const html = dashboardHtml({ ...stress, location: "<img src=x>" });
+  assert.match(html, /192\.168\.100\.245/);
+  assert.match(html, /EUR\s+1,234,567\.89/);
+  assert.match(html, /XAF\s+9,007,199,254,740,991/);
+  assert.match(html, /−18°/);
+  assert.match(html, /--/);
+  assert.match(html, /&lt;img/);
+  assert.doesNotMatch(html, /<img/);
+});
+
+test("distinguishes empty, stale, unavailable and unconfigured data", () => {
+  assert.match(
+    dashboardHtml({ ...demo, renewals: { status: "ready", items: [] } }),
+    /更新予定なし/,
+  );
+  assert.match(
+    dashboardHtml({ ...demo, renewals: { status: "stale", items: [] } }),
+    /古い情報/,
+  );
+  assert.match(
+    dashboardHtml({ ...demo, renewals: { status: "unavailable" } }),
+    /取得不可/,
+  );
+  assert.match(
+    dashboardHtml({ ...demo, renewals: { status: "unconfigured" } }),
+    /未設定/,
+  );
+});

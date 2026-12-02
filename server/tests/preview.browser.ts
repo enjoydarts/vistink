@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+import { demo, stress } from "../fixtures/dashboard.ts";
+import { openChromium, PlaywrightRenderer } from "../src/render/playwright.ts";
+import { dashboardHtml } from "../src/render/dashboard.ts";
+
+const font = await readFile(
+  new URL("../assets/fonts/NotoSansJP.ttf", import.meta.url),
+  "base64",
+);
+
+test("800×480 Japanese fixture is rasterized and the reference landmarks retain their colors", async () => {
+  const browser = await openChromium();
+  try {
+    const { png, sixColorPng, colorIds } = await new PlaywrightRenderer(
+      browser,
+    ).render(dashboardHtml(demo, font));
+    for (const buffer of [png, sixColorPng]) {
+      assert.equal(buffer.subarray(1, 4).toString(), "PNG");
+      assert.equal(buffer.readUInt32BE(16), 800);
+      assert.equal(buffer.readUInt32BE(20), 480);
+    }
+    assert.equal(colorIds.length, 384_000);
+    assert.deepEqual([...new Set(colorIds)].sort(), [0, 1, 2, 3, 4, 5]);
+    const landmarks = [
+      [5, 5, 0], // White background
+      [69, 119, 3], // Sun
+      [81, 365, 2], // First badge
+      [238, 364, 4], // Second badge
+      [539, 365, 5], // Fourth badge
+      [5, 465, 1], // Status bar
+    ];
+    for (const [x, y, id] of landmarks)
+      assert.equal(colorIds[y * 800 + x], id, `pixel (${x}, ${y})`);
+    assert.deepEqual(
+      [...new Set(colorIds.subarray(0, 800 * 48))].sort(),
+      [0, 1],
+    );
+
+    const golden = await readFile(
+      new URL("golden/demo-6color.png", import.meta.url),
+      "base64",
+    );
+    const page = await browser.newPage();
+    try {
+      const actual = Buffer.from(sixColorPng).toString("base64");
+      const regions = await page.evaluate(
+        async ({ actual, golden }) => {
+          async function pixels(png: string) {
+            const image = new Image();
+            image.src = "data:image/png;base64," + png;
+            await image.decode();
+            const canvas = document.createElement("canvas");
+            canvas.width = image.width;
+            canvas.height = image.height;
+            const context = canvas.getContext("2d")!;
+            context.drawImage(image, 0, 0);
+            return new Uint32Array(
+              context.getImageData(0, 0, image.width, image.height).data.buffer,
+            );
+          }
+          const [result, baseline] = await Promise.all([
+            pixels(actual),
+            pixels(golden),
+          ]);
+          const deltas = [];
+          // Compare small regions so missing text is visible amid white space.
+          for (let top = 0; top < 480; top += 40) {
+            for (let left = 0; left < 800; left += 40) {
+              let changed = 0;
+              for (let y = top; y < top + 40; y++) {
+                for (let x = left; x < left + 40; x++) {
+                  const index = y * 800 + x;
+                  if (result[index] !== baseline[index]) changed++;
+                }
+              }
+              if (changed > 80) deltas.push({ left, top, changed });
+            }
+          }
+          return deltas;
+        },
+        { actual, golden },
+      );
+      assert.deepEqual(
+        regions,
+        [],
+        "rendered output differs from the golden PNG",
+      );
+    } finally {
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("long synthetic values stay within their allocated areas and load the embedded Japanese font", async () => {
+  const browser = await openChromium();
+  try {
+    const page = await browser.newPage({
+      viewport: { width: 800, height: 480 },
+    });
+    await page.route("**/*", (route) => route.abort());
+    await page.setContent(dashboardHtml(stress, font));
+    const layout = await page.evaluate(async () => {
+      await document.fonts.ready;
+      const clipped = [
+        ...document.querySelectorAll(".location, [data-field=ssid], .version"),
+      ].map((element) => element.scrollWidth > element.clientWidth);
+      const overlaps = [
+        ...document.querySelectorAll(
+          ".amount, .day p, [data-field=outside], .extrema, .details, header h1",
+        ),
+      ].map((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const container = element.matches(".amount, .day p")
+          ? element.parentElement!
+          : element;
+        return (
+          range.getBoundingClientRect().width >
+          container.getBoundingClientRect().width
+        );
+      });
+      const addresses = [...document.querySelectorAll("[data-field=ipv4]")].map(
+        (element) => element.textContent,
+      );
+      return {
+        fontLoaded: [...document.fonts].some(
+          (face) => face.family === "Vistink Noto" && face.status === "loaded",
+        ),
+        clipped,
+        overlaps,
+        addresses,
+      };
+    });
+    assert.equal(layout.fontLoaded, true);
+    assert.deepEqual(layout.clipped, [true, true, true]);
+    assert.ok(
+      layout.overlaps.every((value) => !value),
+      JSON.stringify(layout.overlaps),
+    );
+    assert.deepEqual(layout.addresses, ["192.0.2.245"]);
+  } finally {
+    await browser.close();
+  }
+});
