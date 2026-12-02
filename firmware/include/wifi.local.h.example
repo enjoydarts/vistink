@@ -1,0 +1,4 @@
+#pragma once
+
+#define VISTINK_DIAGNOSTIC_WIFI_SSID ""
+#define VISTINK_DIAGNOSTIC_WIFI_PASSWORD ""

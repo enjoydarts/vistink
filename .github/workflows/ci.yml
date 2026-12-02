@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - run: npm run check
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+      - run: npm run preview
+
+  firmware:
+    runs-on: ubuntu-24.04
+    env:
+      PLATFORMIO_SETTING_ENABLE_TELEMETRY: "no"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check sensor decoding on the host
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -Ifirmware/include firmware/test/sht4x_test.cpp -o /tmp/vistink-sht4x-test
+          /tmp/vistink-sht4x-test
+      - run: python3 firmware/test/check_partitions.py
+      - name: Build E1002 firmware
+        run: |
+          python3 -m venv /tmp/vistink-pio
+          /tmp/vistink-pio/bin/pip install platformio==6.2.0
+          /tmp/vistink-pio/bin/pio run -d firmware -e vistink_e1002
+      - run: python3 firmware/test/check_partitions.py firmware/.pio/build/vistink_e1002/firmware.bin

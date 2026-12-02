@@ -1,0 +1,27 @@
+{
+  "build": {
+    "arduino": {
+      "memory_type": "qio_opi"
+    },
+    "core": "esp32",
+    "extra_flags": "-D ARDUINO_XIAO_ESP32S3 -D BOARD_HAS_PSRAM -D ARDUINO_USB_MODE=0 -D ARDUINO_USB_CDC_ON_BOOT=0",
+    "f_cpu": "240000000L",
+    "f_flash": "80000000L",
+    "flash_mode": "qio",
+    "mcu": "esp32s3",
+    "variant": "esp32s3"
+  },
+  "connectivity": ["wifi", "bluetooth"],
+  "frameworks": ["arduino"],
+  "name": "Vistink reTerminal E1002",
+  "upload": {
+    "flash_size": "32MB",
+    "maximum_ram_size": 327680,
+    "maximum_size": 8388608,
+    "require_upload_port": true,
+    "protocol": "esptool",
+    "speed": 115200
+  },
+  "url": "https://wiki.seeedstudio.com/getting_started_with_reterminal_e1002/",
+  "vendor": "Seeed Studio"
+}
