@@ -186,7 +186,7 @@ function deviceFooter(
 
 function fontCss(base64?: string) {
   return base64 && /^[A-Za-z0-9+/]+={0,2}$/.test(base64)
-    ? `@font-face { font-family: 'Vistink Noto'; src: url(data:font/ttf;base64,${base64}) format('truetype'); font-weight: 100 900; }`
+    ? `@font-face { font-family: 'Vistink Noto'; src: url(data:font/woff2;base64,${base64}) format('woff2'); font-weight: 100 900; }`
     : "";
 }
 

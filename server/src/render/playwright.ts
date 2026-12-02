@@ -1,25 +1,69 @@
-import { chromium, type Browser } from "playwright";
+import type { BrowserContextOptions, Page } from "playwright";
 import { width, height } from "./dashboard.ts";
 import { quantize } from "./palette.ts";
 import type { Renderer } from "./renderer.ts";
 
-export function openChromium(chromiumSandbox = false) {
-  return chromium.launch({
-    channel: process.env.VISTINK_BROWSER_CHANNEL,
-    chromiumSandbox,
-    // LCD subpixels create RGB fringes that the e-paper palette would keep.
-    args: ["--disable-lcd-text"],
-  });
+export interface RasterBrowser {
+  newContext(options: BrowserContextOptions): Promise<{
+    newPage(): Promise<RasterPage>;
+    close(): Promise<void>;
+  }>;
+}
+
+interface RasterPage extends Pick<
+  Page,
+  "evaluate" | "screenshot" | "setContent"
+> {
+  route(
+    url: string,
+    handler: (route: { abort(): Promise<void> }) => Promise<void>,
+  ): Promise<unknown>;
 }
 
 export class PlaywrightRenderer implements Renderer {
-  private readonly browser: Browser;
+  private readonly browser: RasterBrowser;
 
-  constructor(browser: Browser) {
+  constructor(browser: RasterBrowser) {
     this.browser = browser;
   }
 
   async render(html: string) {
+    return this.capture(html, async (page, png, indexed) => {
+      const encoded = await page.evaluate(
+        ({ width, height, data }) => {
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const canvasPixels = Uint8ClampedArray.from(atob(data), (byte) =>
+            byte.charCodeAt(0),
+          );
+          canvas
+            .getContext("2d")!
+            .putImageData(new ImageData(canvasPixels, width, height), 0, 0);
+          return canvas.toDataURL("image/png").split(",")[1];
+        },
+        { width, height, data: Buffer.from(indexed.rgba).toString("base64") },
+      );
+      return {
+        png,
+        sixColorPng: Buffer.from(encoded, "base64"),
+        colorIds: indexed.ids,
+      };
+    });
+  }
+
+  async renderColorIds(html: string) {
+    return this.capture(html, (_page, _png, { ids }) => ids);
+  }
+
+  private async capture<T>(
+    html: string,
+    read: (
+      page: RasterPage,
+      png: Buffer,
+      indexed: ReturnType<typeof quantize>,
+    ) => T | Promise<T>,
+  ): Promise<T> {
     const context = await this.browser.newContext({
       viewport: { width, height },
       deviceScaleFactor: 1,
@@ -58,27 +102,7 @@ export class PlaywrightRenderer implements Renderer {
         height,
         rgba: Buffer.from(rgba, "base64"),
       });
-      const encoded = await page.evaluate(
-        ({ width, height, data }) => {
-          const canvas = document.createElement("canvas");
-          canvas.width = width;
-          canvas.height = height;
-          const canvasPixels = Uint8ClampedArray.from(atob(data), (byte) =>
-            byte.charCodeAt(0),
-          );
-          canvas
-            .getContext("2d")!
-            .putImageData(new ImageData(canvasPixels, width, height), 0, 0);
-          return canvas.toDataURL("image/png").split(",")[1];
-        },
-        { width, height, data: Buffer.from(indexed.rgba).toString("base64") },
-      );
-
-      return {
-        png,
-        sixColorPng: Buffer.from(encoded, "base64"),
-        colorIds: indexed.ids,
-      };
+      return await read(page, png, indexed);
     } finally {
       await context.close();
     }

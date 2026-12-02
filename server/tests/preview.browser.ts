@@ -2,20 +2,22 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { demo, stress } from "../fixtures/dashboard.ts";
-import { openChromium, PlaywrightRenderer } from "../src/render/playwright.ts";
+import { openChromium } from "../src/render/local-chromium.ts";
+import { PlaywrightRenderer } from "../src/render/playwright.ts";
 import { dashboardHtml } from "../src/render/dashboard.ts";
 
 const font = await readFile(
-  new URL("../assets/fonts/NotoSansJP.ttf", import.meta.url),
+  new URL("../assets/fonts/NotoSansJP.woff2", import.meta.url),
   "base64",
 );
 
 test("800×480 Japanese fixture is rasterized and the reference landmarks retain their colors", async () => {
   const browser = await openChromium();
   try {
-    const { png, sixColorPng, colorIds } = await new PlaywrightRenderer(
-      browser,
-    ).render(dashboardHtml(demo, font));
+    const renderer = new PlaywrightRenderer(browser);
+    const html = dashboardHtml(demo, font);
+    const { png, sixColorPng, colorIds } = await renderer.render(html);
+    assert.deepEqual(await renderer.renderColorIds(html), colorIds);
     for (const buffer of [png, sixColorPng]) {
       assert.equal(buffer.subarray(1, 4).toString(), "PNG");
       assert.equal(buffer.readUInt32BE(16), 800);

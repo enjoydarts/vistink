@@ -2,12 +2,13 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { demo, stress } from "../fixtures/dashboard.ts";
 import { dashboardHtml } from "../src/render/dashboard.ts";
-import { openChromium, PlaywrightRenderer } from "../src/render/playwright.ts";
+import { openChromium } from "../src/render/local-chromium.ts";
+import { PlaywrightRenderer } from "../src/render/playwright.ts";
 
 const output = resolve(process.argv[2] ?? "preview");
 const fixtures = { demo, stress };
 const font = await readFile(
-  new URL("../assets/fonts/NotoSansJP.ttf", import.meta.url),
+  new URL("../assets/fonts/NotoSansJP.woff2", import.meta.url),
   "base64",
 );
 await mkdir(output, { recursive: true });

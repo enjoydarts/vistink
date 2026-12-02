@@ -27,6 +27,7 @@
     "wrangler": "4.170.0"
   },
   "dependencies": {
+    "@cloudflare/playwright": "1.4.0",
     "hono": "4.13.23"
   }
 }

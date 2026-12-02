@@ -1,4 +1,4 @@
-import type { Browser } from "playwright";
+import type { RasterBrowser } from "./playwright.ts";
 import {
   maxLogoSourceBytes,
   pngDimensions,
@@ -6,7 +6,7 @@ import {
 } from "../providers/logos.ts";
 
 export async function rasterizeLogo(
-  browser: Browser,
+  browser: RasterBrowser,
   bytes: Uint8Array,
   media: LogoMedia,
 ): Promise<Buffer | null> {

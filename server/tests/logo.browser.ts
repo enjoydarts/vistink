@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pngDimensions } from "../src/providers/logos.ts";
 import { rasterizeLogo } from "../src/render/logo.ts";
-import { openChromium } from "../src/render/playwright.ts";
+import { openChromium } from "../src/render/local-chromium.ts";
 
 test("normalizes safe SVG to 56×56 and refuses scripts, external resources and excessive dimensions", async () => {
   const browser = await openChromium();

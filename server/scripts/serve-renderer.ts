@@ -6,7 +6,8 @@ import { readBounded } from "../src/body.ts";
 import { maxLogoSourceBytes } from "../src/providers/logos.ts";
 import { embedDashboardFont } from "../src/render/dashboard.ts";
 import { rasterizeLogo } from "../src/render/logo.ts";
-import { openChromium, PlaywrightRenderer } from "../src/render/playwright.ts";
+import { openChromium } from "../src/render/local-chromium.ts";
+import { PlaywrightRenderer } from "../src/render/playwright.ts";
 
 const token = process.env.VISTINK_RENDERER_TOKEN;
 const port = Number(process.env.VISTINK_RENDERER_PORT ?? "8788");
@@ -19,7 +20,7 @@ if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
 }
 const authorization = Buffer.from("Bearer " + token);
 const font = await readFile(
-  new URL("../assets/fonts/NotoSansJP.ttf", import.meta.url),
+  new URL("../assets/fonts/NotoSansJP.woff2", import.meta.url),
   "base64",
 );
 const browser = await openChromium();
@@ -104,7 +105,7 @@ const http = createServer(
     try {
       const bytes = await readBounded(Readable.toWeb(request), 128 * 1024);
       const html = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-      const { colorIds } = await renderer.render(
+      const colorIds = await renderer.renderColorIds(
         embedDashboardFont(html, font),
       );
       response

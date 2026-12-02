@@ -3,6 +3,7 @@ import { readBounded } from "./body.ts";
 import { liveDashboard } from "./live-dashboard.ts";
 import { maxLogoPngBytes, type CachedLogo } from "./providers/logos.ts";
 import { frameApp } from "./routes/frame.ts";
+import { renderCloudFrame, renderCloudLogo } from "./render/browser-run.ts";
 import { height, width } from "./render/dashboard.ts";
 import { kvFrames } from "./storage/frames.ts";
 export { HomeObject } from "./storage/home-object.ts";
@@ -43,11 +44,13 @@ async function requestRenderer(
 export default {
   fetch(request: Request, env: VistinkWorkerEnv) {
     const mode = env.VISTINK_DATA_MODE;
+    const browser = env.VISTINK_BROWSER;
     const deadline = AbortSignal.timeout(15_000);
     const withinDeadline = (signal?: AbortSignal | null) =>
       signal ? AbortSignal.any([deadline, signal]) : deadline;
     const home =
-      mode === "live" ? env.VISTINK_HOME.getByName("home") : undefined;
+      mode === "live" ? env.VISTINK_HOME?.getByName("home") : undefined;
+    const locationLimit = env.VISTINK_LOCATION_LIMIT;
     return frameApp.fetch(request, {
       deviceTokens:
         mode === "fixture" || home
@@ -66,12 +69,13 @@ export default {
             fetcher: (url, init) =>
               fetch(url, { ...init, signal: withinDeadline(init?.signal) }),
             openMeteoEnabled: env.VISTINK_OPEN_METEO === "noncommercial",
-            cycrio: env.VISTINK_CYCRIO_TOKEN
-              ? {
-                  origin: env.VISTINK_CYCRIO_ORIGIN,
-                  token: env.VISTINK_CYCRIO_TOKEN,
-                }
-              : undefined,
+            cycrio:
+              env.VISTINK_CYCRIO_TOKEN && env.VISTINK_CYCRIO_ORIGIN
+                ? {
+                    origin: env.VISTINK_CYCRIO_ORIGIN,
+                    token: env.VISTINK_CYCRIO_TOKEN,
+                  }
+                : undefined,
             logos: {
               read: (id) =>
                 env.VISTINK_KV.get<CachedLogo>("logo:" + id, "json"),
@@ -80,41 +84,46 @@ export default {
                   expirationTtl: 172_800,
                 }),
             },
-            normalizeLogo: (body, type, signal) =>
-              requestRenderer(
-                env,
-                "logo",
-                type,
-                body,
-                "image/png",
-                maxLogoPngBytes,
-                withinDeadline(signal),
-              ),
+            normalizeLogo: (body, type, signal) => {
+              const deadline = withinDeadline(signal);
+              return browser
+                ? renderCloudLogo(browser, body, type, deadline)
+                : requestRenderer(
+                    env,
+                    "logo",
+                    type,
+                    body,
+                    "image/png",
+                    maxLogoPngBytes,
+                    deadline,
+                  );
+            },
           },
           telemetry,
           now,
         );
       },
       location:
-        home && env.VISTINK_LOCATION_TOKEN_SHA256
+        home && locationLimit && env.VISTINK_LOCATION_TOKEN_SHA256
           ? {
               tokenHash: env.VISTINK_LOCATION_TOKEN_SHA256,
               allowed: async () =>
-                (await env.VISTINK_LOCATION_LIMIT.limit({ key: "home" }))
-                  .success,
+                (await locationLimit.limit({ key: "home" })).success,
               write: (update) => home.updateLocation(update),
             }
           : undefined,
       render: (html) =>
-        requestRenderer(
-          env,
-          "render",
-          "text/html; charset=utf-8",
-          html,
-          "application/octet-stream",
-          width * height,
-          deadline,
-        ),
+        browser
+          ? renderCloudFrame(browser, html, deadline)
+          : requestRenderer(
+              env,
+              "render",
+              "text/html; charset=utf-8",
+              html,
+              "application/octet-stream",
+              width * height,
+              deadline,
+            ),
     });
   },
 };

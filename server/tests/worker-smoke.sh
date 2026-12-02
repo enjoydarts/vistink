@@ -20,6 +20,10 @@ cleanup() {
 trap cleanup EXIT
 export WRANGLER_SEND_METRICS=false
 export WRANGLER_LOG_PATH="$vistink_smoke_dir/wrangler.log"
+vistink_fixture_env=
+if [ "${VISTINK_SMOKE_BROWSER_RUN:-0}" = 1 ]; then
+    vistink_fixture_env=staging
+fi
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
     -addext subjectAltName=IP:127.0.0.1 -keyout "$vistink_smoke_dir/key.pem" \
     -out "$vistink_smoke_dir/cert.pem" > "$vistink_smoke_dir/openssl.log" 2>&1
@@ -40,9 +44,14 @@ base = (
 (path/"fixture.vars").write_text("VISTINK_DATA_MODE=fixture\n" + base)
 (path/"live.vars").write_text("VISTINK_DATA_MODE=live\n" + base)
 PY
-node --env-file="$vistink_smoke_dir/fixture.vars" scripts/serve-renderer.ts > "$vistink_smoke_dir/renderer.log" 2>&1 &
-vistink_renderer_pid=$!
-node node_modules/wrangler/bin/wrangler.js dev --local --local-protocol https --ip 127.0.0.1 --port 8791 --inspector-port 0 \
+if [ -z "$vistink_fixture_env" ]; then
+    node --env-file="$vistink_smoke_dir/fixture.vars" scripts/serve-renderer.ts > "$vistink_smoke_dir/renderer.log" 2>&1 &
+    vistink_renderer_pid=$!
+    set --
+else
+    set -- --env "$vistink_fixture_env"
+fi
+node node_modules/wrangler/bin/wrangler.js dev "$@" --local --local-protocol https --ip 127.0.0.1 --port 8791 --inspector-port 0 \
     --https-key-path "$vistink_smoke_dir/key.pem" --https-cert-path "$vistink_smoke_dir/cert.pem" \
     --persist-to "$vistink_smoke_dir/state" --env-file "$vistink_smoke_dir/fixture.vars" \
     --show-interactive-dev-session=false > "$vistink_smoke_dir/worker.log" 2>&1 &
@@ -52,15 +61,16 @@ node node_modules/wrangler/bin/wrangler.js dev --local --local-protocol https --
     --persist-to "$vistink_smoke_dir/live-state" --env-file "$vistink_smoke_dir/live.vars" \
     --show-interactive-dev-session=false > "$vistink_smoke_dir/live.log" 2>&1 &
 vistink_live_pid=$!
-python3 - "$vistink_smoke_dir" <<'PY'
+python3 - "$vistink_smoke_dir" "$vistink_fixture_env" <<'PY'
 import hashlib, http.client, json, pathlib, ssl, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 path = pathlib.Path(sys.argv[1])
+staging = sys.argv[2] == "staging"
 context = ssl.create_default_context(cafile=str(path/"cert.pem"))
 token = (path/"device-token").read_text()
-def request(method, route, body=None, bearer=None, port=8791):
-    connection = http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=20)
+def request(method, route, body=None, bearer=None, port=8791, timeout=20):
+    connection = http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=timeout)
     headers = {"Accept-Encoding": "identity"}
     if body is not None:
         headers["Content-Type"] = "application/json"
@@ -79,7 +89,8 @@ try:
     for _ in range(200):
         try:
             if (request("GET", "/healthz")[0] == 200 and request("GET", "/healthz", port=8793)[0] == 200
-                    and "on 127.0.0.1" in (path/"renderer.log").read_text()):
+                    and (staging or
+                         "on 127.0.0.1" in (path/"renderer.log").read_text())):
                 break
         except (OSError, http.client.HTTPException):
             pass
@@ -94,7 +105,10 @@ try:
     route = "/v1/devices/e1002-dev/frame"
     assert request("POST", route, data)[0] == 401
     assert request("POST", "/v1/devices/other/frame", data, token)[0] == 403
-    status, headers, frame = request("POST", route, data, token)
+    status, headers, frame = request("POST", route, data, token, timeout=180 if staging else 20)
+    # The first local Browser Run request may need Wrangler's Chromium download.
+    if staging and status == 503 and "Downloading browser..." in (path/"worker.log").read_text():
+        status, headers, frame = request("POST", route, data, token)
     assert status == 200, (status, frame[:80])
     assert headers["content-length"] == "192016" and "transfer-encoding" not in headers
     assert headers["x-frame-format"] == "epd6-v1" and headers["content-type"] == "application/octet-stream"
@@ -129,7 +143,8 @@ try:
     print("Local SQLite Durable Object: distinct authorization, validation, concurrent movement and stale-event rejection")
 except Exception:
     for log in ("worker.log", "live.log", "renderer.log"):
-        print(log, file=sys.stderr)
-        print("\n".join((path/log).read_text().splitlines()[-20:]), file=sys.stderr)
+        if (path/log).exists():
+            print(log, file=sys.stderr)
+            print("\n".join((path/log).read_text().splitlines()[-20:]), file=sys.stderr)
     raise
 PY
