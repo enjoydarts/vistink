@@ -1,10 +1,11 @@
 #include "frame_client.h"
+#include "frame_http.h"
 
 #include <ArduinoJson.h>
-#include <HTTPClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <esp_heap_caps.h>
+#include <esp_sntp.h>
 #include <mbedtls/sha256.h>
 #include <time.h>
 
@@ -45,7 +46,7 @@ bool displayableSsid(const String& ssid) {
 }
 
 bool makeTelemetry(String& body, const IndoorReading* indoor,
-                   uint32_t batteryMillivolts, const FrameDigest* lastDrawn) {
+                   uint32_t batteryMillivolts, int8_t batteryPercent, const FrameDigest* lastDrawn) {
     JsonDocument telemetry;
     telemetry["schema_version"] = 1;
     telemetry["firmware_version"] = "0.1.0";
@@ -59,8 +60,8 @@ bool makeTelemetry(String& body, const IndoorReading* indoor,
     if (batteryMillivolts >= 2500 && batteryMillivolts <= 4500) {
         telemetry["battery_voltage"] = batteryMillivolts / 1000.0;
     }
-    // The discharge curve requires hardware calibration.
     telemetry["battery_percent"] = nullptr;
+    if (batteryPercent >= 0 && batteryPercent <= 100) telemetry["battery_percent"] = batteryPercent;
     JsonObject wifi = telemetry["wifi"].to<JsonObject>();
     const String ssid = WiFi.SSID();
     const IPAddress ip = WiFi.localIP();
@@ -80,25 +81,39 @@ bool makeTelemetry(String& body, const IndoorReading* indoor,
     return !telemetry.overflowed() && serializeJson(telemetry, body) != 0;
 }
 
-bool readFrame(WiFiClient& stream, uint8_t* bytes) {
+constexpr uint32_t exchangeTimeoutMs = 25000;
+
+bool writeRequest(WiFiClientSecure& connection, const char* text, size_t size, uint32_t started) {
     size_t offset = 0;
-    const uint32_t started = millis();
-    while (offset < kFrameLength) {
-        if (millis() - started >= 15000) return false;
-        const int available = stream.available();
-        if (available <= 0) {
-            if (!stream.connected()) return false;
-            delay(10);
-            continue;
-        }
-        size_t count = static_cast<size_t>(available);
-        if (count > kFrameLength - offset) count = kFrameLength - offset;
-        if (count > 2048) count = 2048;
-        const int read = stream.read(bytes + offset, count);
-        if (read <= 0) return false;
-        offset += static_cast<size_t>(read);
+    while (offset < size && millis() - started < exchangeTimeoutMs) {
+        const auto written = connection.write(reinterpret_cast<const uint8_t*>(text) + offset, size - offset);
+        if (!written) return false;
+        offset += written;
     }
-    return true;
+    return offset == size && millis() - started < exchangeTimeoutMs;
+}
+
+bool credentialsConfigured(const FrameEndpoint& endpoint) {
+    return identifier(endpoint.id, 1, 64) && identifier(endpoint.token, 43, 43) &&
+           std::strncmp(endpoint.ca, "-----BEGIN CERTIFICATE-----", 27) == 0 &&
+           endpoint.ntpServer[0] != '\0';
+}
+
+bool synchronizeTime(const char* server) {
+    static bool synchronized = false;
+    if (synchronized) return true;
+    sntp_set_sync_status(SNTP_SYNC_STATUS_RESET);
+    configTime(0, 0, server);
+    const uint32_t started = millis();
+    while (millis() - started < 10000) {
+        if (sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED && time(nullptr) >= 1704067200) {
+            synchronized = true;
+            break;
+        }
+        delay(20);
+    }
+    esp_sntp_stop();
+    return synchronized;
 }
 }  // namespace
 
@@ -107,61 +122,62 @@ void FrameBufferDeleter::operator()(uint8_t* buffer) const {
 }
 
 bool configured(const FrameEndpoint& endpoint) {
-    const String origin(endpoint.origin);
-    return origin.startsWith("https://") && origin.length() > 8 &&
-           origin.indexOf('/', 8) == -1 && origin.indexOf('?') == -1 &&
-           origin.indexOf('#') == -1 && origin.indexOf('@') == -1 &&
-           identifier(endpoint.id, 1, 64) && identifier(endpoint.token, 43, 43) &&
-           std::strncmp(endpoint.ca, "-----BEGIN CERTIFICATE-----", 27) == 0 &&
-           endpoint.ntpServer[0] != '\0';
+    HttpsOrigin origin{};
+    return parseHttpsOrigin(endpoint.origin, origin) && credentialsConfigured(endpoint);
 }
 
 FrameDownload downloadFrame(const FrameEndpoint& endpoint, const IndoorReading* indoor,
-                            uint32_t batteryMillivolts, const FrameDigest* lastDrawn) {
+                            uint32_t batteryMillivolts, int8_t batteryPercent,
+                            const FrameDigest* lastDrawn) {
     FrameDownload result;
-    if (!configured(endpoint)) return result;
+    HttpsOrigin origin{};
+    if (!parseHttpsOrigin(endpoint.origin, origin) || !credentialsConfigured(endpoint)) return result;
 
-    configTime(0, 0, endpoint.ntpServer);
-    tm time{};
-    if (!getLocalTime(&time, 10000)) return result;
+    if (!synchronizeTime(endpoint.ntpServer)) return result;
+
+    String body;
+    if (!makeTelemetry(body, indoor, batteryMillivolts, batteryPercent, lastDrawn)) return result;
+    char headers[640];
+    const int length = snprintf(headers, sizeof(headers),
+                                "POST /v1/devices/%s/frame HTTP/1.0\r\n"
+                                "Host: %s\r\nUser-Agent: Vistink/0.1.0\r\nConnection: close\r\n"
+                                "Content-Type: application/json\r\nContent-Length: %u\r\n"
+                                "Authorization: Bearer %s\r\nAccept-Encoding: identity\r\n\r\n",
+                                endpoint.id, endpoint.origin + 8, body.length(), endpoint.token);
+    if (length < 0 || static_cast<size_t>(length) >= sizeof(headers)) return result;
 
     WiFiClientSecure tls;
     tls.setCACert(endpoint.ca);
     tls.setHandshakeTimeout(8);
-    HTTPClient http;
-    http.setConnectTimeout(5000);
-    http.setTimeout(18000);
-    http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
-    http.useHTTP10(true);
-
-    const String url = String(endpoint.origin) + "/v1/devices/" + endpoint.id + "/frame";
-    if (!http.begin(tls, url)) return result;
-    const char* headers[] = {"Content-Length", "Content-Type", "Transfer-Encoding",
-                             "Content-Encoding", "X-Frame-Format", "X-Frame-SHA256"};
-    http.collectHeaders(headers, sizeof(headers) / sizeof(headers[0]));
-    http.addHeader("Content-Type", "application/json");
-    http.addHeader("Authorization", String("Bearer ") + endpoint.token);
-    http.addHeader("Accept-Encoding", "identity");
-    String body;
-    if (!makeTelemetry(body, indoor, batteryMillivolts, lastDrawn)) return result;
-    const int status = http.POST(body);
-    if (status == 204 && lastDrawn) {
+    if (!tls.connect(origin.host, origin.port, 5000)) return result;
+    const uint32_t started = millis();
+    if (!writeRequest(tls, headers, length, started) ||
+        !writeRequest(tls, body.c_str(), body.length(), started)) return result;
+    auto read = [&](uint8_t* bytes, size_t capacity) -> size_t {
+        while (millis() - started < exchangeTimeoutMs) {
+            const int available = tls.available();
+            if (available > 0) {
+                const size_t count = std::min({capacity, static_cast<size_t>(available), size_t{2048}});
+                const int received = tls.read(bytes, count);
+                return received > 0 && millis() - started < exchangeTimeoutMs
+                           ? static_cast<size_t>(received) : 0;
+            }
+            if (!tls.connected()) return 0;
+            delay(10);
+        }
+        return 0;
+    };
+    FrameHttpReader<decltype(read)> reader(read);
+    const auto response = reader.readHeaders(lastDrawn != nullptr);
+    if (response.status == HttpFrameStatus::unchanged) {
         result.status = FrameDownload::Status::unchanged;
         return result;
     }
-    const String contentEncoding = http.header("Content-Encoding");
-    if (status != 200 || http.getSize() != static_cast<int>(kFrameLength) ||
-        http.header("Content-Length") != "192016" ||
-        http.header("Content-Type") != "application/octet-stream" ||
-        http.header("X-Frame-Format") != kFrameFormat ||
-        !http.header("Transfer-Encoding").isEmpty() ||
-        (!contentEncoding.isEmpty() && contentEncoding != "identity") ||
-        !parseFrameSha256(http.header("X-Frame-SHA256").c_str(), result.advertised)) {
-        return result;
-    }
+    if (response.status != HttpFrameStatus::body) return result;
+
     result.bytes.reset(static_cast<uint8_t*>(heap_caps_malloc(kFrameLength, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
-    WiFiClient* stream = http.getStreamPtr();
-    if (!result.bytes || !stream || !readFrame(*stream, result.bytes.get())) return result;
+    if (!result.bytes || !reader.readBody(result.bytes.get(), kFrameLength)) return {};
+    result.advertised = response.advertised;
     result.status = FrameDownload::Status::downloaded;
     return result;
 }

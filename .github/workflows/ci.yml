@@ -46,6 +46,14 @@ jobs:
           c++ -std=c++17 -Wall -Wextra -Werror -Ifirmware/include firmware/test/frame_test.cpp -lcrypto -o /tmp/vistink-frame-tests
           digest=$(python3 protocol/test-vectors/generate.py /tmp/vistink-test-frame.epd6)
           /tmp/vistink-frame-tests /tmp/vistink-test-frame.epd6 "$digest"
+      - name: Check bounded HTTP frame responses on the host
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -Ifirmware/include firmware/test/frame_http_test.cpp -o /tmp/vistink-frame-http-tests
+          /tmp/vistink-frame-http-tests
+      - name: Check sleep, battery, and button policies on the host
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -Ifirmware/include firmware/test/power_policy_test.cpp -o /tmp/vistink-power-policy-tests
+          /tmp/vistink-power-policy-tests
       - run: python3 firmware/test/check_partitions.py
       - name: Build E1002 firmware
         run: |

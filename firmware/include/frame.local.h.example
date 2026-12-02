@@ -5,3 +5,12 @@
 #define VISTINK_FRAME_DEVICE_TOKEN ""
 #define VISTINK_FRAME_CA ""
 #define VISTINK_NTP_SERVER "time.cloudflare.com"
+
+// Interval from 15 to 180 minutes. The quiet interval uses minutes from JST midnight.
+#define VISTINK_UPDATE_INTERVAL_MINUTES 60
+#define VISTINK_QUIET_START_JST_MINUTES 0
+#define VISTINK_QUIET_END_JST_MINUTES 0
+
+// Optional battery calibration points, ordered by voltage in mV and remaining percent.
+// #define VISTINK_BATTERY_CURVE {{3300, 0}, {3650, 20}, {3780, 50}, {4200, 100}}
+// #define VISTINK_CRITICAL_BATTERY_MV 3350

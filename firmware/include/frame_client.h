@@ -29,7 +29,8 @@ struct FrameDownload {
 
 bool configured(const FrameEndpoint& endpoint);
 FrameDownload downloadFrame(const FrameEndpoint& endpoint, const IndoorReading* indoor,
-                            uint32_t batteryMillivolts, const FrameDigest* lastDrawn);
+                            uint32_t batteryMillivolts, int8_t batteryPercent,
+                            const FrameDigest* lastDrawn);
 bool hashFrame(const uint8_t* bytes, size_t length, FrameDigest& digest);
 
 }  // namespace vistink
