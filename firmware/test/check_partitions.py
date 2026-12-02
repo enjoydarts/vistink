@@ -1,6 +1,7 @@
 """Validate the E1002 partition table and optionally a built application."""
 import argparse
 import csv
+import re
 from pathlib import Path
 
 FIRMWARE = Path(__file__).resolve().parents[1]
@@ -8,6 +9,26 @@ FLASH_SIZE = 32 * 1024 * 1024
 TABLE_END = 0x9000
 IMAGE_MAGIC = 0xE9
 FLASH_SIZE_32MB = 0x50
+
+
+def verify_image(path: Path, slot_size: int) -> None:
+    if not 350 <= path.stat().st_size <= slot_size:
+        raise ValueError("Application must fit in a single OTA slot")
+    with path.open("rb") as image:
+        header = image.read(350)
+    if header[0] != IMAGE_MAGIC or header[3] & 0xF0 != FLASH_SIZE_32MB or header[12:14] != b"\x09\x00":
+        raise ValueError("Application image must target ESP32-S3 with 32 MB flash")
+    if header[32:36] != b"\x32\x54\xcd\xab" or header[288:312] != b"VSTKOTA\0vistink\0e1002\0\0\0":
+        raise ValueError("Missing Vistink E1002 firmware identity at the release offset")
+    version = header[312:330].rstrip(b"\0")
+    channel = header[330:342].rstrip(b"\0")
+    provisioning = header[342:350].rstrip(b"\0")
+    if (not re.fullmatch(rb"(?:0|[1-9]\d{0,4})(?:\.(?:0|[1-9]\d{0,4})){2}", version)
+            or any(int(part) > 65535 for part in version.split(b"."))
+            or channel not in (b"production", b"lan")
+            or provisioning not in (b"nvs", b"seeded")):
+        raise ValueError("Invalid firmware version, channel, or provisioning identity")
+    print(f"E1002 image identity validated: {version.decode()} ({channel.decode()}, {provisioning.decode()})")
 
 
 def verify_layout() -> int:
@@ -43,12 +64,7 @@ def main() -> None:
     args = parser.parse_args()
     slot_size = verify_layout()
     if args.app:
-        if not 0 < args.app.stat().st_size <= slot_size:
-            raise ValueError("Application must fit in a single OTA slot")
-        with args.app.open("rb") as image:
-            header = image.read(4)
-        if len(header) != 4 or header[0] != IMAGE_MAGIC or header[3] & 0xF0 != FLASH_SIZE_32MB:
-            raise ValueError("Application image must target 32 MB flash")
+        verify_image(args.app, slot_size)
     print(f"E1002 partition layout validated, {slot_size} bytes per application slot")
 
 

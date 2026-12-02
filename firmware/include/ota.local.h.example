@@ -1,0 +1,6 @@
+#pragma once
+
+// Example only. Use a separately managed P-256 public key for each channel.
+#define VISTINK_FW_VERSION "0.1.0"
+#define VISTINK_OTA_CHANNEL "lan"
+#define VISTINK_OTA_PUBLIC_KEY ""

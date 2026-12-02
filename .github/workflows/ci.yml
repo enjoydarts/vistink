@@ -58,6 +58,10 @@ jobs:
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror -Ifirmware/include firmware/test/device_settings_test.cpp -o /tmp/vistink-device-settings-tests
           /tmp/vistink-device-settings-tests
+      - name: Check OTA manifest and inactive-slot failure handling on the host
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -Ifirmware/include firmware/test/ota_test.cpp -o /tmp/vistink-ota-tests
+          /tmp/vistink-ota-tests
       - run: python3 firmware/test/check_partitions.py
       - name: Build E1002 firmware
         run: |
@@ -65,6 +69,23 @@ jobs:
           /tmp/vistink-pio/bin/pip install platformio==6.2.0
           /tmp/vistink-pio/bin/pio run -d firmware -e vistink_e1002
       - run: python3 firmware/test/check_partitions.py firmware/.pio/build/vistink_e1002/firmware.bin
+      - name: Build OTA-enabled LAN firmware
+        run: |
+          fixture=$(mktemp -d)
+          cat > "$fixture/ota.local.h" <<'EOF'
+          #define VISTINK_FW_VERSION "0.1.1"
+          #define VISTINK_OTA_CHANNEL "lan"
+          #define VISTINK_OTA_PUBLIC_KEY "compile-only-fixture"
+          #define VISTINK_OTA_TEST_FAIL_SELFTEST
+          EOF
+          PLATFORMIO_BUILD_DIR="$fixture/build" \
+            PLATFORMIO_BUILD_FLAGS="-I include -D CORE_DEBUG_LEVEL=0 -Wl,-u,vistink_firmware_identity -I $fixture" \
+            /tmp/vistink-pio/bin/pio run -d firmware -e vistink_e1002
+          python3 firmware/test/check_partitions.py "$fixture/build/vistink_e1002/firmware.bin"
+          xtensa_nm="${PLATFORMIO_CORE_DIR:-$HOME/.platformio}/packages/toolchain-xtensa-esp32s3/bin/xtensa-esp32s3-elf-nm"
+          for app in firmware/.pio/build/vistink_e1002/firmware.elf "$fixture/build/vistink_e1002/firmware.elf"; do
+            "$xtensa_nm" "$app" | awk '$2 == "T" && $3 == "verifyRollbackLater" { found = 1 } END { exit !found }'
+          done
       - name: Check setup page request parsing on the host
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror -Ifirmware/include -Ifirmware/.pio/libdeps/vistink_e1002/ArduinoJson/src firmware/test/setup_request_test.cpp -o /tmp/vistink-setup-request-tests

@@ -66,26 +66,63 @@ public:
     explicit FrameHttpReader(Read read) : read_(read) {}
 
     HttpFrameResponse readHeaders(bool acknowledged) {
+        const auto response = readResponse(kFrameLength);
+        HttpFrameResponse interpreted{};
+        if (response.code == 204 && acknowledged && response.length == 0) {
+            interpreted.status = HttpFrameStatus::unchanged;
+        }
+        if (response.code == 200 && response.length == kFrameLength && response.format && response.digest &&
+            std::strcmp(response.media, "application/octet-stream") == 0) {
+            interpreted.status = HttpFrameStatus::body;
+            interpreted.advertised = response.sha256;
+        }
+        return interpreted;
+    }
+
+    bool readObjectHeaders(const char* media, size_t maximum, size_t& length) {
+        const auto response = readResponse(maximum);
+        if (response.code != 200 || !response.length || std::strcmp(response.media, media) != 0) return false;
+        length = response.length;
+        return true;
+    }
+
+    bool readBody(uint8_t* output, size_t size) {
+        const size_t buffered = std::min(size, end_ - cursor_);
+        std::memcpy(output, buffer_ + cursor_, buffered);
+        cursor_ += buffered;
+        size_t offset = buffered;
+        while (offset < size) {
+            const size_t count = read_(output + offset, size - offset);
+            if (!count) return false;
+            offset += count;
+        }
+        return true;
+    }
+
+private:
+    struct Response {
+        int code = 0;
+        size_t length = 0;
+        char media[64]{};
+        bool format = false;
+        bool digest = false;
+        FrameDigest sha256{};
+    };
+
+    Response readResponse(size_t maximum) {
         char line[1024];
         if (!readLine(line) || std::strlen(line) < 12 ||
             (std::strncmp(line, "HTTP/1.0 ", 9) != 0 && std::strncmp(line, "HTTP/1.1 ", 9) != 0) ||
             (line[12] && line[12] != ' ')) return {};
-        const bool unchanged = std::strncmp(line + 9, "204", 3) == 0;
-        if (unchanged ? !acknowledged : std::strncmp(line + 9, "200", 3) != 0) return {};
+        Response response{};
+        if (std::strncmp(line + 9, "200", 3) == 0) response.code = 200;
+        else if (std::strncmp(line + 9, "204", 3) == 0) response.code = 204;
+        else return {};
 
         enum Fields : uint8_t { length = 1, media = 2, format = 4, hash = 8, coding = 16 };
         uint8_t seen = 0;
-        size_t contentLength = 0;
-        HttpFrameResponse response{};
         while (readLine(line)) {
-            if (!*line) {
-                if (unchanged && contentLength == 0) response.status = HttpFrameStatus::unchanged;
-                if (!unchanged && (seen & (length | media | format | hash)) ==
-                                  (length | media | format | hash) && contentLength == kFrameLength) {
-                    response.status = HttpFrameStatus::body;
-                }
-                return response;
-            }
+            if (!*line) return response;
 
             char* end = std::strchr(line, ':');
             if (!end || end == line) return {};
@@ -104,16 +141,17 @@ public:
             bool valid = true;
             if (std::strcmp(line, "content-length") == 0) {
                 field = length;
-                valid = httpUnsigned(end, kFrameLength, contentLength);
+                valid = httpUnsigned(end, maximum, response.length);
             } else if (std::strcmp(line, "content-type") == 0) {
                 field = media;
-                valid = unchanged || std::strcmp(end, "application/octet-stream") == 0;
+                valid = std::strlen(end) < sizeof(response.media);
+                if (valid) std::strcpy(response.media, end);
             } else if (std::strcmp(line, "x-frame-format") == 0) {
                 field = format;
-                valid = std::strcmp(end, kFrameFormat) == 0;
+                response.format = valid = std::strcmp(end, kFrameFormat) == 0;
             } else if (std::strcmp(line, "x-frame-sha256") == 0) {
                 field = hash;
-                valid = parseFrameSha256(end, response.advertised);
+                response.digest = valid = parseFrameSha256(end, response.sha256);
             } else if (std::strcmp(line, "content-encoding") == 0) {
                 field = coding;
                 valid = std::strcmp(end, "identity") == 0;
@@ -126,20 +164,6 @@ public:
         return {};
     }
 
-    bool readBody(uint8_t* output, size_t size) {
-        const size_t buffered = std::min(size, end_ - cursor_);
-        std::memcpy(output, buffer_ + cursor_, buffered);
-        cursor_ += buffered;
-        size_t offset = buffered;
-        while (offset < size) {
-            const size_t count = read_(output + offset, size - offset);
-            if (!count) return false;
-            offset += count;
-        }
-        return true;
-    }
-
-private:
     bool readByte(uint8_t& byte) {
         if (!headRemaining_) return false;
         if (cursor_ == end_) {

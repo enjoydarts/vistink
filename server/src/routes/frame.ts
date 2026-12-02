@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { jstDate } from "../jst.ts";
 import { authorizeDevice, authorizeLocation } from "../auth/device.ts";
 import {
@@ -16,6 +16,7 @@ import {
   type LocationUpdate,
 } from "../location.ts";
 import { readTelemetry, type Telemetry } from "../telemetry.ts";
+import { firmwareResponse, otaVersion, type FirmwareAssets } from "../ota.ts";
 
 export interface StoredFrame {
   semanticSha256: string;
@@ -31,6 +32,7 @@ export interface FrameServices {
   read(id: string): Promise<StoredFrame | null>;
   write(id: string, stored: StoredFrame): Promise<void>;
   render(html: string): Promise<Uint8Array>;
+  firmware?: FirmwareAssets;
   location?: {
     tokenHash: string;
     allowed(): Promise<boolean>;
@@ -39,6 +41,7 @@ export interface FrameServices {
 }
 
 export const frameApp = new Hono<{ Bindings: FrameServices }>();
+type FrameContext = Context<{ Bindings: FrameServices }>;
 frameApp.use("*", async (context, next) => {
   await next();
   context.header("Cache-Control", "private, no-store, no-transform");
@@ -46,6 +49,59 @@ frameApp.use("*", async (context, next) => {
 });
 
 frameApp.get("/healthz", (context) => context.json({ status: "ok" }));
+
+async function deviceAccess(context: FrameContext, id: string) {
+  if (!context.req.url.startsWith("https://"))
+    return context.json({ error: "https_required" }, 403);
+  const service = context.env;
+  const auth = await authorizeDevice(
+    id,
+    context.req.header("authorization") ?? null,
+    service.deviceTokens,
+    service.location?.tokenHash,
+  );
+  if (auth === 401) {
+    context.header("WWW-Authenticate", "Bearer");
+    return context.json({ error: "authentication_required" }, 401);
+  }
+  if (auth === 403) return context.json({ error: "forbidden" }, 403);
+  if (auth === 503) return context.json({ error: "unavailable" }, 503);
+  if (!(await service.allowed(id))) {
+    context.header("Retry-After", "60");
+    return context.json({ error: "rate_limited" }, 429);
+  }
+  return null;
+}
+
+async function firmwareRequest(
+  context: FrameContext,
+  id: string,
+  version?: string,
+) {
+  const assets = context.env.firmware;
+  if (!assets) return context.notFound();
+  try {
+    const rejected = await deviceAccess(context, id);
+    if (rejected) return rejected;
+    if (version !== undefined && !otaVersion(version))
+      return context.notFound();
+    return (await firmwareResponse(assets, version)) ?? context.notFound();
+  } catch {
+    return context.json({ error: "unavailable" }, 503);
+  }
+}
+
+frameApp.get("/v1/devices/:id/firmware/manifest", (context) =>
+  firmwareRequest(context, context.req.param("id")),
+);
+frameApp.get("/v1/devices/:id/firmware/image/:version", (context) =>
+  firmwareRequest(
+    context,
+    context.req.param("id"),
+    context.req.param("version"),
+  ),
+);
+
 frameApp.post("/v1/location", async (context) => {
   if (!context.req.url.startsWith("https://"))
     return context.json({ error: "https_required" }, 403);
@@ -79,28 +135,11 @@ frameApp.post("/v1/location", async (context) => {
   }
 });
 frameApp.post("/v1/devices/:id/frame", async (context) => {
-  if (!context.req.url.startsWith("https://")) {
-    return context.json({ error: "https_required" }, 403);
-  }
   const service = context.env;
   const id = context.req.param("id");
   try {
-    const auth = await authorizeDevice(
-      id,
-      context.req.header("authorization") ?? null,
-      service.deviceTokens,
-      service.location?.tokenHash,
-    );
-    if (auth === 401) {
-      context.header("WWW-Authenticate", "Bearer");
-      return context.json({ error: "authentication_required" }, 401);
-    }
-    if (auth === 403) return context.json({ error: "forbidden" }, 403);
-    if (auth === 503) return context.json({ error: "unavailable" }, 503);
-    if (!(await service.allowed(id))) {
-      context.header("Retry-After", "60");
-      return context.json({ error: "rate_limited" }, 429);
-    }
+    const rejected = await deviceAccess(context, id);
+    if (rejected) return rejected;
     const telemetry = await readTelemetry(context.req.raw);
     if (!telemetry) return context.json({ error: "invalid_telemetry" }, 422);
 

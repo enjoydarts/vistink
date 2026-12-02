@@ -11,7 +11,9 @@
 #include <time.h>
 
 #include "device_settings.h"
+#include "firmware_version.h"
 #include "frame_client.h"
+#include "ota_client.h"
 #include "power_policy.h"
 #include "setup_portal.h"
 #include "sht4x.h"
@@ -54,6 +56,7 @@ constexpr uint8_t kSht4xHighPrecision = 0xFD;
 constexpr uint8_t kBatteryAdc = 1;
 constexpr uint8_t kBatteryEnable = 21;
 constexpr gpio_num_t kMiddleButton = GPIO_NUM_4;
+constexpr gpio_num_t kRightButton = GPIO_NUM_3;
 constexpr uint64_t kButtonWakeMask = 1ULL << kMiddleButton;
 constexpr uint32_t kExpectedFlashSize = 32U * 1024U * 1024U;
 constexpr uint32_t kExpectedPsramSize = 8U * 1024U * 1024U;
@@ -98,6 +101,7 @@ uint32_t lastPanelRefresh = 0;
 bool operating = false;
 uint32_t stayAwakeUntil = 0;
 vistink::UpdateButton middleButton;
+vistink::UpdateButton rightButton;
 vistink::BatteryEstimate latestBattery{-1, false};
 
 vistink::FrameEndpoint frameEndpoint() {
@@ -448,8 +452,10 @@ void sleepFor(uint64_t microseconds) {
 void sleepUntilNextCheck() {
     const uint16_t minutes = vistink::nextWakeMinutes(deviceSettings.updateMinutes,
                                                       wakeState.failures, latestBattery, quietRemaining());
-    Serial1.printf("Sleeping for up to %u minutes (failures %u)\n",
-                   static_cast<unsigned>(minutes), static_cast<unsigned>(wakeState.failures));
+    Serial1.printf("Sleeping for up to %u minutes (failures %u, free heap %lu, free PSRAM %lu bytes)\n",
+                   static_cast<unsigned>(minutes), static_cast<unsigned>(wakeState.failures),
+                   static_cast<unsigned long>(ESP.getFreeHeap()),
+                   static_cast<unsigned long>(ESP.getFreePsram()));
     sleepFor(static_cast<uint64_t>(minutes) * 60000000ULL);
 }
 
@@ -457,6 +463,42 @@ void startMaintenance() {
     stayAwakeUntil = millis() + vistink::kMaintenanceSeconds * 1000UL;
     Serial1.println("Maintenance mode for 10 minutes. Hold the middle button again for Wi-Fi setup.");
     Serial1.println("Send p for the color pattern or f to check a frame.");
+    Serial1.println("Hold the right button to check a signed firmware update.");
+}
+
+bool inMaintenance() {
+    return stayAwakeUntil && static_cast<int32_t>(stayAwakeUntil - millis()) > 0;
+}
+
+bool otaPower(bool fresh) {
+    constexpr uint32_t kMinOtaMillivolts = 3700;
+    static uint32_t measuredAt = 0;
+    static bool enough = false;
+    if (fresh || millis() - measuredAt >= 1000) {
+        const uint32_t millivolts = readBatteryMillivolts();
+        enough = millivolts >= kMinOtaMillivolts && millivolts <= 4500;
+        measuredAt = millis();
+    }
+    return enough;
+}
+
+void tryOta() {
+    if (!inMaintenance() || settingsLoad != vistink::SettingsLoad::loaded || !operating) return;
+    if (!VISTINK_OTA_PUBLIC_KEY[0]) {
+        Serial1.println("OTA signing key is not configured");
+        return;
+    }
+    if (!otaPower(true)) {
+        Serial1.println("OTA deferred due to supply voltage");
+        return;
+    }
+    if (!connectWifi()) return;
+    const bool installed = vistink::performOta(frameEndpoint(), otaPower);
+    WiFi.mode(WIFI_OFF);
+    if (installed) {
+        Serial1.flush();
+        esp_restart();
+    }
 }
 
 void tryRefresh(const Measurements& sample) {
@@ -529,17 +571,25 @@ void setup() {
                             (esp_sleep_get_ext1_wakeup_status() & kButtonWakeMask);
     rtc_gpio_deinit(kMiddleButton);
     pinMode(kMiddleButton, INPUT);
+    pinMode(kRightButton, INPUT);
     if (buttonWake) middleButton.resumeWake(millis());
 
     const Measurements sample = measure();
     Serial1.begin(115200, SERIAL_8N1, kSerialRx, kSerialTx);
-    Serial1.printf("Vistink v0.1.0 E1002 (reset %d, wake %d)\n", resetReason, wakeCause);
+    Serial1.printf("Vistink v" VISTINK_FW_VERSION " E1002 (reset %d, wake %d)\n", resetReason, wakeCause);
     Serial1.printf("Flash: %lu bytes; PSRAM: %lu bytes\n",
                   static_cast<unsigned long>(ESP.getFlashChipSize()),
                   static_cast<unsigned long>(ESP.getPsramSize()));
     reportMeasurements(sample);
 
     loadRuntimeSettings();
+    const bool healthy = operating && ESP.getFlashChipSize() == kExpectedFlashSize &&
+                         ESP.getPsramSize() == kExpectedPsramSize;
+    if (!vistink::confirmRunningOta(healthy)) {
+        Serial1.println("Application state could not be confirmed. Use the USB recovery procedure.");
+        operating = false;
+        return;
+    }
     if (!operating) {
         checkWifi();
         Serial1.println("USB diagnostics. Hold the middle button to enter maintenance.");
@@ -584,14 +634,16 @@ void loop() {
     const auto action = middleButton.sample(millis(), digitalRead(kMiddleButton) == LOW);
     if (action == vistink::ButtonAction::refresh) tryRefresh(measure());
     if (action == vistink::ButtonAction::maintenance && !latestBattery.critical) {
-        if (stayAwakeUntil && static_cast<int32_t>(stayAwakeUntil - millis()) > 0) configureDevice();
+        if (inMaintenance()) configureDevice();
         else startMaintenance();
     }
 
+    if (rightButton.sample(millis(), digitalRead(kRightButton) == LOW) == vistink::ButtonAction::maintenance) tryOta();
     if (Serial1.available()) {
         const int command = Serial1.read();
         if (command == 'p' && (!operating || !measure().battery.critical)) showPattern();
         if (command == 'f') tryRefresh(measure());
+        if (command == 'u') tryOta();
     }
     if (operating && static_cast<int32_t>(millis() - stayAwakeUntil) >= 0) sleepUntilNextCheck();
     delay(20);

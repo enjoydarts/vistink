@@ -1,13 +1,11 @@
 #include "frame_client.h"
 #include "device_settings.h"
+#include "firmware_version.h"
 
 #include <ArduinoJson.h>
 #include <WiFi.h>
-#include <WiFiClientSecure.h>
 #include <esp_heap_caps.h>
-#include <esp_sntp.h>
 #include <mbedtls/sha256.h>
-#include <time.h>
 
 namespace vistink {
 namespace {
@@ -16,7 +14,7 @@ bool makeTelemetry(String& body, const IndoorReading* indoor,
                    uint32_t batteryMillivolts, int8_t batteryPercent, const FrameDigest* lastDrawn) {
     JsonDocument telemetry;
     telemetry["schema_version"] = 1;
-    telemetry["firmware_version"] = "0.1.0";
+    telemetry["firmware_version"] = VISTINK_FW_VERSION;
     telemetry["temperature_c"] = nullptr;
     telemetry["humidity_percent"] = nullptr;
     if (indoor) {
@@ -48,93 +46,21 @@ bool makeTelemetry(String& body, const IndoorReading* indoor,
     return !telemetry.overflowed() && serializeJson(telemetry, body) != 0;
 }
 
-constexpr uint32_t exchangeTimeoutMs = 25000;
-
-bool writeRequest(WiFiClientSecure& connection, const char* text, size_t size, uint32_t started) {
-    size_t offset = 0;
-    while (offset < size && millis() - started < exchangeTimeoutMs) {
-        const auto written = connection.write(reinterpret_cast<const uint8_t*>(text) + offset, size - offset);
-        if (!written) return false;
-        offset += written;
-    }
-    return offset == size && millis() - started < exchangeTimeoutMs;
-}
-
-bool credentialsConfigured(const FrameEndpoint& endpoint) {
-    return validIdentifier(endpoint.id, 1, 64) && validIdentifier(endpoint.token, 43, 43) &&
-           std::strncmp(endpoint.ca, "-----BEGIN CERTIFICATE-----", 27) == 0 &&
-           endpoint.ntpServer[0] != '\0';
-}
-
-bool synchronizeTime(const char* server) {
-    static bool synchronized = false;
-    if (synchronized) return true;
-    sntp_set_sync_status(SNTP_SYNC_STATUS_RESET);
-    configTime(0, 0, server);
-    const uint32_t started = millis();
-    while (millis() - started < 10000) {
-        if (sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED && time(nullptr) >= 1704067200) {
-            synchronized = true;
-            break;
-        }
-        delay(20);
-    }
-    esp_sntp_stop();
-    return synchronized;
-}
 }  // namespace
 
 void FrameBufferDeleter::operator()(uint8_t* buffer) const {
     heap_caps_free(buffer);
 }
 
-bool configured(const FrameEndpoint& endpoint) {
-    HttpsOrigin origin{};
-    return parseHttpsOrigin(endpoint.origin, origin) && credentialsConfigured(endpoint);
-}
-
 FrameDownload downloadFrame(const FrameEndpoint& endpoint, const IndoorReading* indoor,
                             uint32_t batteryMillivolts, int8_t batteryPercent,
                             const FrameDigest* lastDrawn) {
     FrameDownload result;
-    HttpsOrigin origin{};
-    if (!parseHttpsOrigin(endpoint.origin, origin) || !credentialsConfigured(endpoint)) return result;
-
-    if (!synchronizeTime(endpoint.ntpServer)) return result;
-
     String body;
     if (!makeTelemetry(body, indoor, batteryMillivolts, batteryPercent, lastDrawn)) return result;
-    char headers[640];
-    const int length = snprintf(headers, sizeof(headers),
-                                "POST /v1/devices/%s/frame HTTP/1.0\r\n"
-                                "Host: %s\r\nUser-Agent: Vistink/0.1.0\r\nConnection: close\r\n"
-                                "Content-Type: application/json\r\nContent-Length: %u\r\n"
-                                "Authorization: Bearer %s\r\nAccept-Encoding: identity\r\n\r\n",
-                                endpoint.id, endpoint.origin + 8, body.length(), endpoint.token);
-    if (length < 0 || static_cast<size_t>(length) >= sizeof(headers)) return result;
-
-    WiFiClientSecure tls;
-    tls.setCACert(endpoint.ca);
-    tls.setHandshakeTimeout(8);
-    if (!tls.connect(origin.host, origin.port, 5000)) return result;
-    const uint32_t started = millis();
-    if (!writeRequest(tls, headers, length, started) ||
-        !writeRequest(tls, body.c_str(), body.length(), started)) return result;
-    auto read = [&](uint8_t* bytes, size_t capacity) -> size_t {
-        while (millis() - started < exchangeTimeoutMs) {
-            const int available = tls.available();
-            if (available > 0) {
-                const size_t count = std::min({capacity, static_cast<size_t>(available), size_t{2048}});
-                const int received = tls.read(bytes, count);
-                return received > 0 && millis() - started < exchangeTimeoutMs
-                           ? static_cast<size_t>(received) : 0;
-            }
-            if (!tls.connected()) return 0;
-            delay(10);
-        }
-        return 0;
-    };
-    FrameHttpReader<decltype(read)> reader(read);
+    DeviceHttps connection;
+    if (!connection.request(endpoint, "frame", 25000, &body)) return result;
+    FrameHttpReader<DeviceHttps&> reader(connection);
     const auto response = reader.readHeaders(lastDrawn != nullptr);
     if (response.status == HttpFrameStatus::unchanged) {
         result.status = FrameDownload::Status::unchanged;

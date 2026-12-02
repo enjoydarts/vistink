@@ -1,12 +1,15 @@
 import { fixtureDashboard } from "../fixtures/frame.ts";
 import { readBounded } from "./body.ts";
 import { liveDashboard } from "./live-dashboard.ts";
+import type { FirmwareAssets } from "./ota.ts";
 import { maxLogoPngBytes, type CachedLogo } from "./providers/logos.ts";
 import { frameApp } from "./routes/frame.ts";
 import { renderCloudFrame, renderCloudLogo } from "./render/browser-run.ts";
 import { height, width } from "./render/dashboard.ts";
 import { kvFrames } from "./storage/frames.ts";
 export { HomeObject } from "./storage/home-object.ts";
+
+type WorkerEnv = VistinkWorkerEnv & { VISTINK_FIRMWARE?: FirmwareAssets };
 
 async function requestRenderer(
   env: VistinkWorkerEnv,
@@ -42,7 +45,7 @@ async function requestRenderer(
 }
 
 export default {
-  fetch(request: Request, env: VistinkWorkerEnv) {
+  fetch(request: Request, env: WorkerEnv) {
     const mode = env.VISTINK_DATA_MODE;
     const browser = env.VISTINK_BROWSER;
     const deadline = AbortSignal.timeout(15_000);
@@ -56,6 +59,7 @@ export default {
         mode === "fixture" || home
           ? env.VISTINK_DEVICE_TOKEN_SHA256S
           : undefined,
+      firmware: env.VISTINK_FIRMWARE,
       now: () => new Date(),
       allowed: async (id) =>
         (await env.VISTINK_FRAME_LIMIT.limit({ key: id })).success,

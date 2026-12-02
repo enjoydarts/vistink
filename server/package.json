@@ -17,6 +17,7 @@
     "worker:types": "wrangler types worker-configuration.d.ts --env-interface VistinkWorkerEnv --strict-vars=false",
     "dev:worker": "wrangler dev --local --local-protocol https",
     "dev:renderer": "node --env-file-if-exists=.dev.vars scripts/serve-renderer.ts",
+    "ota:sign": "node scripts/sign-firmware.ts",
     "test:worker": "sh tests/worker-smoke.sh"
   },
   "devDependencies": {

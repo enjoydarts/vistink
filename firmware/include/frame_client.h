@@ -3,18 +3,11 @@
 #include <Arduino.h>
 #include <memory>
 
+#include "device_https.h"
 #include "frame.h"
 #include "sht4x.h"
 
 namespace vistink {
-
-struct FrameEndpoint {
-    const char* origin;
-    const char* id;
-    const char* token;
-    const char* ca;
-    const char* ntpServer;
-};
 
 struct FrameBufferDeleter {
     void operator()(uint8_t* buffer) const;
@@ -27,7 +20,6 @@ struct FrameDownload {
     FrameDigest advertised{};
 };
 
-bool configured(const FrameEndpoint& endpoint);
 FrameDownload downloadFrame(const FrameEndpoint& endpoint, const IndoorReading* indoor,
                             uint32_t batteryMillivolts, int8_t batteryPercent,
                             const FrameDigest* lastDrawn);
