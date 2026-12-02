@@ -1,6 +1,7 @@
 #include <Arduino.h>
+#include <GxEPD2_7C.h>
 #include <Preferences.h>
-#include <TFT_eSPI.h>
+#include <SPI.h>
 #include <WiFi.h>
 #include <Wire.h>
 #include <driver/rtc_io.h>
@@ -8,6 +9,7 @@
 #include <esp_system.h>
 #include <esp_timer.h>
 #include <esp_wifi.h>
+#include <esp32s3/spiram.h>
 #include <time.h>
 
 #include "device_settings.h"
@@ -42,10 +44,6 @@
 #define VISTINK_CRITICAL_BATTERY_MV vistink::kCriticalBatteryMillivolts
 #endif
 
-#ifndef EPAPER_ENABLE
-#error "Seeed_GFX must select the reTerminal E1002 display"
-#endif
-
 namespace {
 constexpr uint8_t kSerialRx = 44;
 constexpr uint8_t kSerialTx = 43;
@@ -62,7 +60,10 @@ constexpr uint32_t kExpectedFlashSize = 32U * 1024U * 1024U;
 constexpr uint32_t kExpectedPsramSize = 8U * 1024U * 1024U;
 constexpr uint64_t kPanelDiagnosticTimeoutUs = 120ULL * 1000 * 1000;
 constexpr uint32_t kPanelMinimumGapMs = 60000;
-constexpr uint32_t kPanelMinimumUpdateMs = 5000;
+constexpr uint32_t kPanelMinimumBusyUs = 5U * 1000U * 1000U;
+constexpr uint32_t kPanelBusyTimeoutUs = 90U * 1000U * 1000U;
+constexpr uint8_t kPanelBusy = 13;
+constexpr int kPanelPageRows = 40;
 constexpr char kFramePendingKey[] = "frame_pending";
 constexpr char kFrameHashKey[] = "frame_sha256";
 constexpr time_t kMinimumUtc = 1704067200;
@@ -84,6 +85,15 @@ struct Measurements {
     uint32_t millivolts = 0;
     vistink::BatteryEstimate battery{-1, false};
 };
+
+size_t physicalPsramSize() {
+    // ESP.getPsramSize() reports bytes tracked by the heap allocator.
+    return esp_spiram_is_initialized() ? esp_spiram_get_size() : 0;
+}
+
+bool hasExpectedMemory() {
+    return ESP.getFlashChipSize() == kExpectedFlashSize && physicalPsramSize() == kExpectedPsramSize;
+}
 
 #if defined(VISTINK_FRAME_ORIGIN) && defined(VISTINK_FRAME_DEVICE_ID) && \
     defined(VISTINK_FRAME_DEVICE_TOKEN) && defined(VISTINK_FRAME_CA) && defined(VISTINK_NTP_SERVER)
@@ -254,27 +264,71 @@ bool lastDrawnDigest(vistink::FrameDigest& digest) {
            preferences.getBytes(kFrameHashKey, digest.data(), digest.size()) == digest.size();
 }
 
-constexpr uint16_t kDisplayColors[] = {TFT_WHITE, TFT_BLACK, TFT_RED, TFT_YELLOW, TFT_BLUE, TFT_GREEN};
-static_assert(TFT_WHITE == 0x0 && TFT_BLACK == 0xf && TFT_RED == 0x6 &&
-              TFT_YELLOW == 0xb && TFT_BLUE == 0xd && TFT_GREEN == 0x2,
-              "Verify the ED2208 palette when changing the display driver");
+struct PanelBusyCycle {
+    volatile uint32_t startedAt = 0;
+    volatile bool low = false;
+    volatile bool completed = false;
+};
 
-void drawColorPattern(EPaper& screen) {
+void IRAM_ATTR recordPanelBusy(void* data) {
+    auto& cycle = *static_cast<PanelBusyCycle*>(data);
+    const uint32_t now = micros();
+    if (digitalRead(kPanelBusy) == LOW) {
+        cycle.startedAt = now;
+        cycle.low = true;
+    } else if (cycle.low) {
+        const uint32_t duration = now - cycle.startedAt;
+        if (duration >= kPanelMinimumBusyUs && duration < kPanelBusyTimeoutUs) cycle.completed = true;
+        cycle.low = false;
+    }
+}
+
+class E1002Panel : public GxEPD2_730c_GDEP073E01 {
+public:
+    E1002Panel() : GxEPD2_730c_GDEP073E01(10, 11, 12, kPanelBusy) {
+        _busy_timeout = kPanelBusyTimeoutUs;
+    }
+
+    using GxEPD2_730c_GDEP073E01::refresh;
+
+    void refresh(bool partial) override {
+        refreshed = false;
+        // The first page powers up the display. Observe only the refresh command.
+        if (!_power_is_on || digitalRead(kPanelBusy) != HIGH) return;
+        PanelBusyCycle cycle;
+        attachInterruptArg(kPanelBusy, recordPanelBusy, &cycle, CHANGE);
+        GxEPD2_730c_GDEP073E01::refresh(partial);
+        detachInterrupt(kPanelBusy);
+        refreshed = cycle.completed && !cycle.low && digitalRead(kPanelBusy) == HIGH;
+    }
+
+    bool refreshed = false;
+};
+
+using PanelScreen = GxEPD2_7C<E1002Panel, kPanelPageRows>;
+static_assert(E1002Panel::WIDTH == vistink::kFrameWidth && E1002Panel::HEIGHT == vistink::kFrameHeight,
+              "The panel dimensions must match the frame protocol");
+
+constexpr uint16_t kDisplayColors[] = {
+    GxEPD_WHITE, GxEPD_BLACK, GxEPD_RED, GxEPD_YELLOW, GxEPD_BLUE, GxEPD_GREEN
+};
+
+void drawColorPattern(PanelScreen& screen, int firstRow) {
     for (int i = 0; i < 6; ++i) {
         const int left = screen.width() * i / 6;
         const int right = screen.width() * (i + 1) / 6;
-        screen.fillRect(left, 0, right - left, screen.height(), kDisplayColors[i]);
+        screen.fillRect(left, firstRow, right - left, kPanelPageRows, kDisplayColors[i]);
     }
-    screen.fillRect(0, 0, 10, 10, TFT_BLACK);
-    screen.fillRect(790, 470, 10, 10, TFT_WHITE);
+    screen.fillRect(0, 0, 10, 10, GxEPD_BLACK);
+    screen.fillRect(790, 470, 10, 10, GxEPD_WHITE);
 }
 
-void drawFramePixels(EPaper& screen, const uint8_t* payload) {
+void drawFramePixels(PanelScreen& screen, const uint8_t* payload, int firstRow) {
     const auto colorAt = [payload](size_t offset) {
         const uint8_t packed = payload[offset / 2];
         return offset % 2 == 0 ? packed >> 4 : packed & 0x0f;
     };
-    for (int y = 0; y < vistink::kFrameHeight; ++y) {
+    for (int y = firstRow; y < std::min(firstRow + kPanelPageRows, vistink::kFrameHeight); ++y) {
         const size_t row = y * vistink::kFrameWidth;
         int start = 0;
         int color = colorAt(row);
@@ -294,18 +348,23 @@ struct SetupPrompt {
     const char* password;
 };
 
-void drawSetupPrompt(EPaper& screen, const SetupPrompt& prompt) {
-    screen.fillRect(0, 0, screen.width(), screen.height(), TFT_WHITE);
-    screen.setTextColor(TFT_BLACK, TFT_WHITE);
-    screen.drawString("Vistink Wi-Fi Setup", 48, 49, 4);
-    screen.drawFastHLine(48, 101, 704, TFT_BLACK);
-    screen.drawString("1. Join this Wi-Fi network", 48, 133, 2);
-    screen.drawString(prompt.ssid, 48, 161, 4);
-    screen.drawString("2. Enter this temporary password", 48, 228, 2);
-    screen.drawString(prompt.password, 48, 256, 4);
-    screen.drawString("3. Open this address in your browser", 48, 319, 2);
-    screen.drawString(vistink::kSetupOrigin, 48, 347, 4);
-    screen.drawString("Available for 5 minutes", 48, 423, 2);
+void drawSetupPrompt(PanelScreen& screen, const SetupPrompt& prompt) {
+    screen.setTextColor(GxEPD_BLACK);
+    screen.setTextWrap(false);
+    const auto line = [&](const char* text, int y, uint8_t size) {
+        screen.setCursor(48, y);
+        screen.setTextSize(size);
+        screen.print(text);
+    };
+    line("Vistink Wi-Fi Setup", 49, 4);
+    screen.drawFastHLine(48, 101, 704, GxEPD_BLACK);
+    line("1. Join this Wi-Fi network", 133, 2);
+    line(prompt.ssid, 161, 4);
+    line("2. Enter this temporary password", 228, 2);
+    line(prompt.password, 256, 4);
+    line("3. Open this address in your browser", 319, 2);
+    line(vistink::kSetupOrigin, 347, 4);
+    line("Available for 5 minutes", 423, 2);
 }
 
 bool drawPanel(const uint8_t* payload, const vistink::FrameDigest* digest,
@@ -319,17 +378,10 @@ bool drawPanel(const uint8_t* payload, const vistink::FrameDigest* digest,
         Serial1.println("Panel update skipped: wait 60 seconds");
         return false;
     }
-    if (ESP.getPsramSize() != kExpectedPsramSize || ESP.getFlashChipSize() != kExpectedFlashSize) {
+    if (!hasExpectedMemory()) {
         Serial1.println("Panel update skipped: unexpected flash or PSRAM size");
         return false;
     }
-    EPaper screen;
-    if (screen.getPointer() == nullptr || screen.width() != vistink::kFrameWidth ||
-        screen.height() != vistink::kFrameHeight) {
-        Serial1.println("Panel update skipped: display buffer unavailable");
-        return false;
-    }
-
     esp_timer_create_args_t timeoutArgs{};
     timeoutArgs.callback = [](void*) { esp_restart(); };
     timeoutArgs.name = "panel_diag";
@@ -347,16 +399,27 @@ bool drawPanel(const uint8_t* payload, const vistink::FrameDigest* digest,
     }
     wakeState.panelInProgress = true;
     const uint32_t start = millis();
-    screen.begin();
-    if (setup) {
-        drawSetupPrompt(screen, *setup);
-    } else if (payload) {
-        drawFramePixels(screen, payload);
-    } else {
-        drawColorPattern(screen);
-    }
-    const uint32_t updateStarted = millis();
-    screen.update();
+    static SPIClass spi(HSPI);
+    static PanelScreen screen{E1002Panel()};
+    spi.begin(7, -1, 9, -1);
+    screen.epd2.selectSPI(spi, SPISettings(2000000, MSBFIRST, SPI_MODE0));
+    screen.init(0);
+    screen.epd2.refreshed = false;
+    screen.firstPage();
+    int firstRow = 0;
+    do {
+        if (setup) {
+            drawSetupPrompt(screen, *setup);
+        } else if (payload) {
+            drawFramePixels(screen, payload, firstRow);
+        } else {
+            drawColorPattern(screen, firstRow);
+        }
+        firstRow += kPanelPageRows;
+    } while (screen.nextPage());
+    const bool panelIdle = digitalRead(kPanelBusy) == HIGH;
+    if (panelIdle) screen.hibernate();
+    screen.end();
     esp_timer_stop(timeout);
     esp_timer_delete(timeout);
     wakeState.panelInProgress = false;
@@ -364,8 +427,12 @@ bool drawPanel(const uint8_t* payload, const vistink::FrameDigest* digest,
     panelRefreshed = true;
     const time_t finished = time(nullptr);
     if (finished >= kMinimumUtc) wakeState.panelUtc = static_cast<uint32_t>(finished);
-    if (lastPanelRefresh - updateStarted < kPanelMinimumUpdateMs) {
+    if (!screen.epd2.refreshed) {
         Serial1.println("Panel update returned before the expected BUSY cycle");
+        return false;
+    }
+    if (!panelIdle) {
+        Serial1.println("Panel stayed BUSY after power-off");
         return false;
     }
     Serial1.printf("Panel update returned in %lu ms\n",
@@ -579,12 +646,11 @@ void setup() {
     Serial1.printf("Vistink v" VISTINK_FW_VERSION " E1002 (reset %d, wake %d)\n", resetReason, wakeCause);
     Serial1.printf("Flash: %lu bytes; PSRAM: %lu bytes\n",
                   static_cast<unsigned long>(ESP.getFlashChipSize()),
-                  static_cast<unsigned long>(ESP.getPsramSize()));
+                  static_cast<unsigned long>(physicalPsramSize()));
     reportMeasurements(sample);
 
     loadRuntimeSettings();
-    const bool healthy = operating && ESP.getFlashChipSize() == kExpectedFlashSize &&
-                         ESP.getPsramSize() == kExpectedPsramSize;
+    const bool healthy = operating && hasExpectedMemory();
     if (!vistink::confirmRunningOta(healthy)) {
         Serial1.println("Application state could not be confirmed. Use the USB recovery procedure.");
         operating = false;
