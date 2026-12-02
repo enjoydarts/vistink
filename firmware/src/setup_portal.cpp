@@ -31,34 +31,37 @@ struct SetupSession {
 
 void scanSetupNetworks(SetupSession& session) {
     const uint32_t started = millis();
-    wifi_scan_config_t scan{};
-    scan.scan_type = WIFI_SCAN_TYPE_PASSIVE;
-    scan.scan_time.passive = 180;
-    auto error = esp_wifi_scan_start(&scan, true);
-    uint16_t count = 0;
-    if (error == ESP_OK) error = esp_wifi_scan_get_ap_num(&count);
-    std::unique_ptr<wifi_ap_record_t[]> accessPoints;
-    if (error == ESP_OK && count) {
-        accessPoints.reset(new (std::nothrow) wifi_ap_record_t[count]);
-        error = accessPoints ? esp_wifi_scan_get_ap_records(&count, accessPoints.get()) : ESP_ERR_NO_MEM;
-    }
-    if (error != ESP_OK) {
-        esp_wifi_clear_ap_list();
-        Serial1.printf("Setup Wi-Fi scan failed: %s\n", esp_err_to_name(error));
+    const int detected = WiFi.scanNetworks(false, false);
+    if (detected < 0) {
+        WiFi.scanDelete();
+        Serial1.printf("Setup Wi-Fi scan failed: %d\n", detected);
         return;
     }
-    if (count) {
-        std::sort(accessPoints.get(), accessPoints.get() + count,
-                  [](const wifi_ap_record_t& lhs, const wifi_ap_record_t& rhs) { return lhs.rssi > rhs.rssi; });
+
+    auto accessPoints = std::unique_ptr<const wifi_ap_record_t*[]>(
+        new (std::nothrow) const wifi_ap_record_t*[detected]);
+    if (!accessPoints) {
+        WiFi.scanDelete();
+        Serial1.println("Setup Wi-Fi scan failed: list allocation");
+        return;
     }
+    size_t count = 0;
+    for (int index = 0; index < detected; ++index) {
+        // The Arduino core's SSID() overload takes an eight-bit index.
+        const auto* ap = static_cast<const wifi_ap_record_t*>(WiFi.getScanInfoByIndex(index));
+        if (ap) accessPoints[count++] = ap;
+    }
+    std::sort(accessPoints.get(), accessPoints.get() + count,
+              [](const wifi_ap_record_t* lhs, const wifi_ap_record_t* rhs) { return lhs->rssi > rhs->rssi; });
 
     JsonDocument document;
     const auto choices = document.to<JsonArray>();
-    for (uint16_t index = 0; index < count; ++index) {
-        const auto& ssid = accessPoints[index].ssid;
+    for (size_t index = 0; index < count; ++index) {
+        const auto& ssid = accessPoints[index]->ssid;
         const auto* name = reinterpret_cast<const char*>(ssid);
         appendSetupNetwork(choices, name, strnlen(name, sizeof(ssid)));
     }
+    WiFi.scanDelete();
     if (!document.overflowed() && session.networks.reserve(measureJson(document))) {
         serializeJson(document, session.networks);
     }
@@ -66,7 +69,8 @@ void scanSetupNetworks(SetupSession& session) {
         Serial1.println("Setup Wi-Fi scan failed: list allocation");
         return;
     }
-    Serial1.printf("Setup Wi-Fi scan: %u SSIDs in %lu ms\n", static_cast<unsigned>(choices.size()),
+    Serial1.printf("Setup Wi-Fi scan: %u APs, %u SSIDs in %lu ms\n", static_cast<unsigned>(count),
+                   static_cast<unsigned>(choices.size()),
                    static_cast<unsigned long>(millis() - started));
 }
 
