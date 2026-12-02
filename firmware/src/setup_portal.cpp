@@ -20,7 +20,6 @@ namespace {
 
 constexpr uint32_t kSetupDurationMs = 5 * 60 * 1000UL;
 constexpr uint32_t kSaveRequestMs = 5000;
-constexpr uint16_t kMaxScannedAccessPoints = 64;
 
 enum class SetupState { active, saving, saved, closed };
 
@@ -31,32 +30,44 @@ struct SetupSession {
 };
 
 void scanSetupNetworks(SetupSession& session) {
-    auto accessPoints = std::unique_ptr<wifi_ap_record_t[]>(
-        new (std::nothrow) wifi_ap_record_t[kMaxScannedAccessPoints]);
-    if (!accessPoints) return;
+    const uint32_t started = millis();
     wifi_scan_config_t scan{};
     scan.scan_type = WIFI_SCAN_TYPE_PASSIVE;
     scan.scan_time.passive = 180;
-    uint16_t count = kMaxScannedAccessPoints;
-    if (esp_wifi_scan_start(&scan, true) != ESP_OK ||
-        esp_wifi_scan_get_ap_records(&count, accessPoints.get()) != ESP_OK) {
+    auto error = esp_wifi_scan_start(&scan, true);
+    uint16_t count = 0;
+    if (error == ESP_OK) error = esp_wifi_scan_get_ap_num(&count);
+    std::unique_ptr<wifi_ap_record_t[]> accessPoints;
+    if (error == ESP_OK && count) {
+        accessPoints.reset(new (std::nothrow) wifi_ap_record_t[count]);
+        error = accessPoints ? esp_wifi_scan_get_ap_records(&count, accessPoints.get()) : ESP_ERR_NO_MEM;
+    }
+    if (error != ESP_OK) {
         esp_wifi_clear_ap_list();
+        Serial1.printf("Setup Wi-Fi scan failed: %s\n", esp_err_to_name(error));
         return;
     }
-    std::sort(accessPoints.get(), accessPoints.get() + count,
-              [](const wifi_ap_record_t& lhs, const wifi_ap_record_t& rhs) { return lhs.rssi > rhs.rssi; });
+    if (count) {
+        std::sort(accessPoints.get(), accessPoints.get() + count,
+                  [](const wifi_ap_record_t& lhs, const wifi_ap_record_t& rhs) { return lhs.rssi > rhs.rssi; });
+    }
 
     JsonDocument document;
     const auto choices = document.to<JsonArray>();
     for (uint16_t index = 0; index < count; ++index) {
-        const auto& ap = accessPoints[index];
-        if (ap.authmode != WIFI_AUTH_WPA2_PSK || ap.pairwise_cipher != WIFI_CIPHER_TYPE_CCMP) continue;
-        const auto* ssid = reinterpret_cast<const char*>(ap.ssid);
-        appendSetupNetwork(choices, ssid, strnlen(ssid, sizeof(ap.ssid)));
+        const auto& ssid = accessPoints[index].ssid;
+        const auto* name = reinterpret_cast<const char*>(ssid);
+        appendSetupNetwork(choices, name, strnlen(name, sizeof(ssid)));
     }
     if (!document.overflowed() && session.networks.reserve(measureJson(document))) {
         serializeJson(document, session.networks);
     }
+    if (session.networks.isEmpty()) {
+        Serial1.println("Setup Wi-Fi scan failed: list allocation");
+        return;
+    }
+    Serial1.printf("Setup Wi-Fi scan: %u SSIDs in %lu ms\n", static_cast<unsigned>(choices.size()),
+                   static_cast<unsigned long>(millis() - started));
 }
 
 esp_err_t reply(httpd_req_t* request, const char* status, const char* text,
@@ -106,8 +117,10 @@ esp_err_t showNetworks(httpd_req_t* request) {
     if (session.state.load() != SetupState::active || millis() - session.opened >= kSetupDurationMs) {
         return reply(request, "409 Conflict", "Setup closing\n");
     }
-    return reply(request, "200 OK", session.networks.isEmpty() ? "[]" : session.networks.c_str(),
-                 "application/json; charset=utf-8");
+    if (session.networks.isEmpty()) {
+        return reply(request, "503 Service Unavailable", "Wi-Fi scan failed\n");
+    }
+    return reply(request, "200 OK", session.networks.c_str(), "application/json; charset=utf-8");
 }
 
 esp_err_t savePage(httpd_req_t* request) {

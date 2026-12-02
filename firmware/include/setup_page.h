@@ -29,6 +29,8 @@ button { cursor: pointer; background: white; color: inherit; }
 <form id="settings" method="post" autocomplete="off">
   <fieldset>
     <legend>Wi-Fi</legend>
+    <p>接続先には2.4 GHzのWPA2-PSK（AES）が必要です。</p>
+    <p id="scan-status" role="status">周囲のWi-Fiを確認中…</p>
     <div id="networks"></div>
     <button id="add" type="button">Wi-Fiを追加</button>
   </fieldset>
@@ -63,6 +65,7 @@ const networks = document.querySelector("#networks");
 const add = document.querySelector("#add");
 const save = document.querySelector("#save");
 const status = document.querySelector("#status");
+const scanStatus = document.querySelector("#scan-status");
 let detectedNetworks = [];
 function buttons() {
   add.disabled = networks.children.length >= 5;
@@ -94,13 +97,20 @@ const minutes = (time) => {
 add.onclick = appendProfile;
 appendProfile();
 fetch("/networks")
-  .then((response) => response.ok ? response.json() : [])
+  .then((response) => {
+    if (!response.ok) throw new Error("Wi-Fi scan failed");
+    return response.json();
+  })
   .then((choices) => {
-    if (!Array.isArray(choices) || !choices.every((ssid) => typeof ssid === "string")) return;
+    if (!Array.isArray(choices) || !choices.every((ssid) => typeof ssid === "string")) {
+      throw new Error("Invalid Wi-Fi scan response");
+    }
     detectedNetworks = choices;
+    scanStatus.hidden = choices.length > 0;
+    if (!choices.length) scanStatus.textContent = "Wi-Fiが見つかりませんでした。";
     for (const row of networks.children) fillNetworkOptions(row);
   })
-  .catch(() => { /* Manual SSID entry stays available. */ });
+  .catch(() => { scanStatus.textContent = "Wi-Fiを検出できませんでした。"; });
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const data = new FormData(form);

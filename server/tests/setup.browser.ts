@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { openChromium } from "../src/render/local-chromium.ts";
 
-test("the firmware setup page sends a bounded same-origin JSON request and clears credentials", async () => {
+test("the firmware setup page selects scanned SSIDs, posts same-origin JSON, and clears credentials", async () => {
   const source = await readFile(
     new URL("../../firmware/include/setup_page.h", import.meta.url),
     "utf8",
@@ -12,6 +12,11 @@ test("the firmware setup page sends a bounded same-origin JSON request and clear
   assert.ok(html);
 
   const address = "http://192.168.4.1";
+  const scannedSsid = '合成 <fixture>"';
+  let scanResponse: { status: number; json?: string[] } = {
+    status: 200,
+    json: [scannedSsid, "backup-network"],
+  };
   const browser = await openChromium();
   try {
     const page = await browser.newPage({
@@ -28,6 +33,7 @@ test("the firmware setup page sends a bounded same-origin JSON request and clear
           },
           body: html,
         });
+      if (url === address + "/networks") return route.fulfill(scanResponse);
       if (url === address + "/settings")
         return route.fulfill({ status: 200, body: "Saved\n" });
       return route.abort();
@@ -35,7 +41,9 @@ test("the firmware setup page sends a bounded same-origin JSON request and clear
     await page.goto(address);
     const add = page.getByRole("button", { name: "Wi-Fiを追加" });
     for (let i = 0; i < 4; i++) await add.click();
-    assert.equal(await page.getByLabel("SSID", { exact: true }).count(), 5);
+    const ssids = page.getByLabel("SSID（手入力可）", { exact: true });
+    const detected = page.getByLabel(/^検出したWi-Fi/);
+    assert.equal(await ssids.count(), 5);
     assert.equal(await add.isDisabled(), true);
     for (let i = 0; i < 3; i++)
       await page.getByRole("button", { name: "削除" }).last().click();
@@ -43,14 +51,11 @@ test("the firmware setup page sends a bounded same-origin JSON request and clear
     const token = "A".repeat(43);
     const certificate =
       "-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----";
-    await page
-      .getByLabel("SSID", { exact: true })
-      .first()
-      .fill("合成ネットワーク");
-    await page
-      .getByLabel("SSID", { exact: true })
-      .last()
-      .fill("backup-network");
+    await detected.first().selectOption({ label: scannedSsid });
+    assert.equal(await ssids.first().inputValue(), scannedSsid);
+    await detected.last().selectOption("backup-network");
+    await ssids.last().fill("hidden-backup");
+    assert.equal(await detected.last().inputValue(), "");
     await page.getByLabel("WPA2パスワード").first().fill("fixture-password");
     await page.getByLabel("WPA2パスワード").last().fill("backup-password");
     await page.getByLabel("APIオリジン").fill("https://api.example.invalid");
@@ -76,8 +81,8 @@ test("the firmware setup page sends a bounded same-origin JSON request and clear
       quietStart: 1380,
       quietEnd: 360,
       wifi: [
-        { ssid: "合成ネットワーク", password: "fixture-password" },
-        { ssid: "backup-network", password: "backup-password" },
+        { ssid: scannedSsid, password: "fixture-password" },
+        { ssid: "hidden-backup", password: "backup-password" },
       ],
     });
     await page.getByText("保存しました。元のWi-Fiに戻れます。").waitFor();
@@ -87,6 +92,24 @@ test("the firmware setup page sends a bounded same-origin JSON request and clear
       await page.getByLabel("TLSのCA証明書（PEM）").inputValue(),
       "",
     );
+    for (const fixture of [
+      {
+        response: { status: 200, json: [] },
+        message: "Wi-Fiが見つかりませんでした。",
+      },
+      { response: { status: 503 }, message: "Wi-Fiを検出できませんでした。" },
+    ]) {
+      scanResponse = fixture.response;
+      const scan = page.waitForResponse(address + "/networks");
+      await page.reload();
+      await scan;
+      await page
+        .getByText(fixture.message, { exact: true })
+        .waitFor({ timeout: 3000 });
+      assert.equal(await detected.isVisible(), false);
+      await ssids.fill("hidden-fallback");
+      assert.equal(await ssids.inputValue(), "hidden-fallback");
+    }
   } finally {
     await browser.close();
   }
