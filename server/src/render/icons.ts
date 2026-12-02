@@ -6,6 +6,7 @@ const cloud =
   '<path d="M10 47c-6-14 6-21 15-20 5-12 21-11 25 0 9-1 14 8 10 20Z" fill="#fff" stroke="#000" stroke-width="2.5"/>';
 const weather: Record<WeatherIcon, string> = {
   sun,
+  moon: '<path d="M45 52A23 23 0 0 1 21 13a24 24 0 0 0 24 39Z" fill="#ff0" stroke="#000" stroke-width="2"/>',
   "partly-cloudy": `<g transform="translate(0 -4) scale(.78)">${sun}</g><g transform="translate(5 2) scale(.9)">${cloud}</g>`,
   cloud,
   rain: '<path d="M3 34Q32-10 61 34Z" fill="#0000c0"/><path d="M31 34v14q1 8 10 5" fill="none" stroke="#0000c0" stroke-width="4"/>',

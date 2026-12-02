@@ -1,4 +1,4 @@
-import { readBounded } from "./body.ts";
+import { readRequestJson } from "./body.ts";
 import { hashPattern } from "./frame.ts";
 
 export interface Telemetry {
@@ -67,22 +67,6 @@ function valid(value: unknown): value is Telemetry {
 export async function readTelemetry(
   request: Request,
 ): Promise<Telemetry | null> {
-  const contentType = request.headers.get("content-type");
-  if (contentType?.split(";")[0].trim().toLowerCase() !== "application/json")
-    return null;
-  const declared = request.headers.get("content-length");
-  if (
-    declared !== null &&
-    (!/^\d+$/.test(declared) || Number(declared) > maxRequestSize)
-  )
-    return null;
-  try {
-    const bytes = await readBounded(request.body, maxRequestSize);
-    const decoded: unknown = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-    );
-    return valid(decoded) ? decoded : null;
-  } catch {
-    return null;
-  }
+  const decoded = await readRequestJson(request, maxRequestSize);
+  return valid(decoded) ? decoded : null;
 }

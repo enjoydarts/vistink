@@ -4,13 +4,46 @@ import { hashPattern, sha256 } from "../frame.ts";
 const devicePattern = /^[a-zA-Z0-9_-]{1,64}$/;
 const bearerPattern = /^Bearer ([A-Za-z0-9_-]{43})$/i;
 
+async function credentialHash(authorization: string | null) {
+  const token = authorization?.match(bearerPattern)?.[1];
+  return token ? Buffer.from(await sha256(token), "hex") : null;
+}
+
+function equalDigest(candidate: Buffer, digest: unknown) {
+  return (
+    typeof digest === "string" &&
+    hashPattern.test(digest) &&
+    timingSafeEqual(candidate, Buffer.from(digest, "hex"))
+  );
+}
+
+export async function authorizeLocation(
+  authorization: string | null,
+  tokenHash: string,
+  deviceTokens: string | undefined,
+) {
+  const candidate = await credentialHash(authorization);
+  if (!candidate || !equalDigest(candidate, tokenHash)) return false;
+  try {
+    const devices: unknown = JSON.parse(deviceTokens ?? "{}");
+    return (
+      !!devices &&
+      typeof devices === "object" &&
+      !Object.values(devices).some((value) => equalDigest(candidate, value))
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function authorizeDevice(
   id: string,
   authorization: string | null,
   deviceTokens: string | undefined,
+  locationTokenHash?: string,
 ): Promise<401 | 403 | 503 | null> {
-  const token = authorization?.match(bearerPattern)?.[1];
-  if (!token) return 401;
+  const candidate = await credentialHash(authorization);
+  if (!candidate || equalDigest(candidate, locationTokenHash)) return 401;
   let keys: unknown;
   try {
     keys = JSON.parse(deviceTokens ?? "");
@@ -21,7 +54,6 @@ export async function authorizeDevice(
   const devices = Object.entries(keys);
   if (devices.length === 0 || devices.length > 32) return 503;
 
-  const candidate = Buffer.from(await sha256(token), "hex");
   let matched: string | undefined;
   for (const [device, digest] of devices) {
     if (
@@ -30,7 +62,7 @@ export async function authorizeDevice(
       !hashPattern.test(digest)
     )
       return 503;
-    if (timingSafeEqual(candidate, Buffer.from(digest, "hex"))) {
+    if (equalDigest(candidate, digest)) {
       if (matched !== undefined) return 503;
       matched = device;
     }

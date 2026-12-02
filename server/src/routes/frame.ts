@@ -1,6 +1,6 @@
 import { Hono } from "hono";
-import { fixtureDashboard, jstDate } from "../../fixtures/frame.ts";
-import { authorizeDevice } from "../auth/device.ts";
+import { jstDate } from "../jst.ts";
+import { authorizeDevice, authorizeLocation } from "../auth/device.ts";
 import {
   encodeFrame,
   frameFormat,
@@ -9,7 +9,13 @@ import {
   sha256,
 } from "../frame.ts";
 import { dashboardHtml } from "../render/dashboard.ts";
-import { readTelemetry } from "../telemetry.ts";
+import type { Dashboard } from "../render/model.ts";
+import {
+  readLocation,
+  type LocationResult,
+  type LocationUpdate,
+} from "../location.ts";
+import { readTelemetry, type Telemetry } from "../telemetry.ts";
 
 export interface StoredFrame {
   semanticSha256: string;
@@ -20,10 +26,16 @@ export interface StoredFrame {
 export interface FrameServices {
   deviceTokens?: string;
   now(): Date;
+  buildDashboard(telemetry: Telemetry, now: Date): Promise<Dashboard>;
   allowed(id: string): Promise<boolean>;
   read(id: string): Promise<StoredFrame | null>;
   write(id: string, stored: StoredFrame): Promise<void>;
   render(html: string): Promise<Uint8Array>;
+  location?: {
+    tokenHash: string;
+    allowed(): Promise<boolean>;
+    write(update: LocationUpdate): Promise<LocationResult>;
+  };
 }
 
 export const frameApp = new Hono<{ Bindings: FrameServices }>();
@@ -34,6 +46,38 @@ frameApp.use("*", async (context, next) => {
 });
 
 frameApp.get("/healthz", (context) => context.json({ status: "ok" }));
+frameApp.post("/v1/location", async (context) => {
+  if (!context.req.url.startsWith("https://"))
+    return context.json({ error: "https_required" }, 403);
+  const service = context.env.location;
+  if (!service) return context.notFound();
+  try {
+    if (
+      !(await authorizeLocation(
+        context.req.header("authorization") ?? null,
+        service.tokenHash,
+        context.env.deviceTokens,
+      ))
+    ) {
+      context.header("WWW-Authenticate", "Bearer");
+      return context.json({ error: "authentication_required" }, 401);
+    }
+    if (!(await service.allowed())) {
+      context.header("Retry-After", "60");
+      return context.json({ error: "rate_limited" }, 429);
+    }
+    const update = await readLocation(
+      context.req.raw,
+      context.env.now().getTime(),
+    );
+    if (!update) return context.json({ error: "invalid_location" }, 422);
+    if ((await service.write(update)) === "conflict")
+      return context.json({ error: "stale_location" }, 409);
+    return context.body(null, 204);
+  } catch {
+    return context.json({ error: "unavailable" }, 503);
+  }
+});
 frameApp.post("/v1/devices/:id/frame", async (context) => {
   if (!context.req.url.startsWith("https://")) {
     return context.json({ error: "https_required" }, 403);
@@ -45,6 +89,7 @@ frameApp.post("/v1/devices/:id/frame", async (context) => {
       id,
       context.req.header("authorization") ?? null,
       service.deviceTokens,
+      service.location?.tokenHash,
     );
     if (auth === 401) {
       context.header("WWW-Authenticate", "Bearer");
@@ -60,7 +105,7 @@ frameApp.post("/v1/devices/:id/frame", async (context) => {
     if (!telemetry) return context.json({ error: "invalid_telemetry" }, 422);
 
     const now = service.now();
-    const dashboard = fixtureDashboard(telemetry, now);
+    const dashboard = await service.buildDashboard(telemetry, now);
     const canonicalTime = new Date(
       jstDate(now) + "T00:00:00+09:00",
     ).toISOString();

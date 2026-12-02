@@ -3,7 +3,9 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { Readable } from "node:stream";
 import { readBounded } from "../src/body.ts";
+import { maxLogoSourceBytes } from "../src/providers/logos.ts";
 import { embedDashboardFont } from "../src/render/dashboard.ts";
+import { rasterizeLogo } from "../src/render/logo.ts";
 import { openChromium, PlaywrightRenderer } from "../src/render/playwright.ts";
 
 const token = process.env.VISTINK_RENDERER_TOKEN;
@@ -23,13 +25,19 @@ const font = await readFile(
 const browser = await openChromium();
 const renderer = new PlaywrightRenderer(browser);
 let busy = false;
+let logoJobs = 0;
+let logoBrowser:
+  Promise<Awaited<ReturnType<typeof openChromium>> | null> | undefined;
 
 const http = createServer(
   { requestTimeout: 10_000 },
   async (request, response) => {
     response.setHeader("Cache-Control", "private, no-store, no-transform");
     const candidate = Buffer.from(request.headers.authorization ?? "");
-    if (request.method !== "POST" || request.url !== "/render") {
+    if (
+      request.method !== "POST" ||
+      (request.url !== "/render" && request.url !== "/logo")
+    ) {
       response.writeHead(404).end();
       return;
     }
@@ -40,10 +48,51 @@ const http = createServer(
       response.writeHead(401).end();
       return;
     }
-    if (
-      request.headers["content-type"] !== "text/html; charset=utf-8" ||
-      request.headers.origin
-    ) {
+    const media = request.headers["content-type"];
+    if (request.headers.origin) {
+      response.writeHead(415).end();
+      return;
+    }
+
+    if (request.url === "/logo") {
+      if (media !== "image/svg+xml" && media !== "image/png") {
+        response.writeHead(415).end();
+        return;
+      }
+      if (logoJobs >= 5) {
+        response.writeHead(503).end();
+        return;
+      }
+      logoJobs++;
+      try {
+        const bytes = await readBounded(
+          Readable.toWeb(request),
+          maxLogoSourceBytes,
+        );
+        logoBrowser ??= openChromium(true).catch(() => null);
+        const isolated = await logoBrowser;
+        const png = isolated
+          ? await rasterizeLogo(isolated, bytes, media)
+          : null;
+        if (png) {
+          response
+            .writeHead(200, {
+              "Content-Type": "image/png",
+              "Content-Length": png.byteLength,
+            })
+            .end(png);
+        } else {
+          response.writeHead(422).end();
+        }
+      } catch {
+        response.writeHead(422).end();
+      } finally {
+        logoJobs--;
+      }
+      return;
+    }
+
+    if (media !== "text/html; charset=utf-8") {
       response.writeHead(415).end();
       return;
     }
@@ -53,16 +102,17 @@ const http = createServer(
     }
     busy = true;
     try {
-      const bytes = await readBounded(Readable.toWeb(request), 64 * 1024);
+      const bytes = await readBounded(Readable.toWeb(request), 128 * 1024);
       const html = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       const { colorIds } = await renderer.render(
         embedDashboardFont(html, font),
       );
-      response.writeHead(200, {
-        "Content-Type": "application/octet-stream",
-        "Content-Length": colorIds.byteLength,
-      });
-      response.end(colorIds);
+      response
+        .writeHead(200, {
+          "Content-Type": "application/octet-stream",
+          "Content-Length": colorIds.byteLength,
+        })
+        .end(colorIds);
     } catch {
       response.writeHead(503).end();
     } finally {
@@ -71,13 +121,14 @@ const http = createServer(
   },
 );
 http.listen(port, "127.0.0.1", () =>
-  console.log(`Vistink fixture renderer on 127.0.0.1:${port}`),
+  console.log(`Vistink local renderer on 127.0.0.1:${port}`),
 );
 
 function shutdown() {
   http.close();
   http.closeAllConnections();
   void browser.close().catch(() => {});
+  void logoBrowser?.then((instance) => instance?.close()).catch(() => {});
 }
 
 process.once("SIGINT", shutdown);

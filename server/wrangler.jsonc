@@ -12,9 +12,16 @@
   "vars": {
     "VISTINK_DATA_MODE": "disabled",
     "VISTINK_RENDERER_PORT": "8788",
+    "VISTINK_OPEN_METEO": "disabled",
+    "VISTINK_CYCRIO_ORIGIN": "https://api.cycrio.com",
   },
   "secrets": {
-    "required": ["VISTINK_DEVICE_TOKEN_SHA256S", "VISTINK_RENDERER_TOKEN"],
+    "required": [
+      "VISTINK_DEVICE_TOKEN_SHA256S",
+      "VISTINK_RENDERER_TOKEN",
+      "VISTINK_LOCATION_TOKEN_SHA256",
+      "VISTINK_CYCRIO_TOKEN",
+    ],
   },
   "kv_namespaces": [
     {
@@ -23,7 +30,16 @@
       "remote": false,
     },
   ],
+  "durable_objects": {
+    "bindings": [{ "name": "VISTINK_HOME", "class_name": "HomeObject" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["HomeObject"] }],
   "ratelimits": [
+    {
+      "name": "VISTINK_LOCATION_LIMIT",
+      "namespace_id": "1002",
+      "simple": { "limit": 12, "period": 60 },
+    },
     {
       "name": "VISTINK_FRAME_LIMIT",
       "namespace_id": "1001",

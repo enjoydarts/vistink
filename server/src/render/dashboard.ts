@@ -1,3 +1,4 @@
+import { currencyAmount } from "./money.ts";
 import { weatherIcon } from "./icons.ts";
 import type { Dashboard, ForecastDay, Renewal, Section } from "./model.ts";
 
@@ -27,7 +28,6 @@ const clock = new Intl.DateTimeFormat("ja-JP", {
   minute: "2-digit",
   hourCycle: "h23",
 });
-const yenAndDollar = new Set(["JPY", "USD"]);
 
 const css = `
 :root { color-scheme: light; font-family: 'Vistink Noto', 'Noto Sans JP', 'Noto Sans CJK JP', 'Hiragino Sans', sans-serif; }
@@ -48,6 +48,9 @@ h1 { font-size: 25px; white-space: nowrap; }
 .outside.compact { font-size: 62px; top: 38px; }
 .weather { position: absolute; left: 282px; top: 28px; width: 240px; }
 .conditions { font-size: 25px; font-weight: 700; line-height: 38px; }
+.conditions.source { display: flex; gap: 5px; align-items: baseline; height: 38px; }
+.conditions.source .weather-status { flex-shrink: 0; }
+.conditions.compact { font-size: 17px; }
 .weather-status, .sub-status { font-size: 12px; font-weight: 400; }
 .extrema { display: flex; justify-content: space-between; padding-right: 46px; font-size: 21px; font-weight: 700; white-space: nowrap; }
 .details { margin-top: 10px; font-size: 12px; white-space: nowrap; }
@@ -58,6 +61,8 @@ h1 { font-size: 25px; white-space: nowrap; }
 .fx { margin-top: 5px; display: flex; justify-content: space-between; align-items: baseline; gap: 4px; font-size: 14px; white-space: nowrap; }
 .fx strong { font-size: 26px; }
 .fx small { font-size: 10px; }
+.fx-reference { position: absolute; right: 0; top: 102px; font-size: 9px; }
+.weather-source { position: absolute; right: 0; top: 0; font-size: 8px; }
 .forecast { top: 190px; height: 107px; border-top: 1px solid; border-bottom: 2px solid; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); padding: 13px 0 14px; }
 .day { text-align: center; display: grid; grid-template-rows: 16px 42px 23px; place-items: center; }
 .day + .day { border-left: 1px solid; }
@@ -72,6 +77,7 @@ h2 { font-size: 17px; }
 .renewal { display: grid; grid-template-rows: 24px 56px 33px; place-items: center; }
 .renewal time { font-size: 14px; }
 .badge { width: 56px; height: 56px; border-radius: 8px; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 24px; }
+.logo { width: 56px; height: 56px; object-fit: contain; background: #fff; }
 .badge-black { background: #000; } .badge-red { background: #c00000; }
 .badge-blue { background: #0000c0; } .badge-green { background: #008000; }
 .amount { margin-top: 3px; font-weight: 700; font-size: 22px; white-space: nowrap; }
@@ -130,33 +136,6 @@ function forecastCell(date: string, forecast?: ForecastDay) {
   <p><span class="red">${measure(forecast?.high, "°")}</span> / <span class="blue">${measure(forecast?.low, "°")}</span></p></div>`;
 }
 
-function currencyAmount(renewal: Renewal) {
-  const { amountMinor, currency } = renewal;
-  if (
-    amountMinor === null ||
-    !Number.isSafeInteger(amountMinor) ||
-    !/^[A-Z]{3}$/.test(currency)
-  )
-    return "--";
-
-  const formatter = new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency,
-    currencyDisplay: yenAndDollar.has(currency) ? "narrowSymbol" : "code",
-  });
-  const digits = formatter.resolvedOptions().maximumFractionDigits ?? 0;
-  const minor = BigInt(amountMinor);
-  const scale = 10n ** BigInt(digits);
-  const absolute = minor < 0n ? -minor : minor;
-  const integer = absolute / scale;
-  const signed = minor < 0n ? (integer === 0n ? -0 : -integer) : integer;
-  const fraction = (absolute % scale).toString().padStart(digits, "0");
-  return formatter
-    .formatToParts(signed)
-    .map((part) => (part.type === "fraction" ? fraction : part.value))
-    .join("");
-}
-
 function renewalCell(renewal: Renewal, today: string, urgentThrough: string) {
   const date = renewal.date.slice(5).replace("-", "/");
   const urgent = renewal.date >= today && renewal.date <= urgentThrough;
@@ -170,9 +149,20 @@ function renewalCell(renewal: Renewal, today: string, urgentThrough: string) {
           ? "medium"
           : "";
   const initials = [...renewal.initials.trim()].slice(0, 2).join("") || "--";
+  const logo = renewal.logoPng;
+  const mark =
+    logo &&
+    logo.length <= 20_000 &&
+    /^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(logo)
+      ? `<img class="logo" src="data:image/png;base64,${logo}" alt="${escape(initials)}">`
+      : `<div class="badge badge-${renewal.badgeColor}">${escape(initials)}</div>`;
+  const fit =
+    amount.length > 26
+      ? ` style="font-size:${Math.floor(225 / amount.length)}px"`
+      : "";
   return `<div class="renewal"><time datetime="${escape(renewal.date)}"${urgent ? ' class="red"' : ""}>${escape(date)}</time>
-  <div class="badge badge-${renewal.badgeColor}">${escape(initials)}</div>
-  <div class="amount ${amountSize}">${escape(amount)}</div></div>`;
+  ${mark}
+  <div class="amount ${amountSize}"${fit}>${escape(amount)}</div></div>`;
 }
 
 function deviceFooter(
@@ -242,12 +232,13 @@ export function dashboardHtml(
 ${weatherIcon(weather?.icon ?? "unknown")}
 <div class="outside${outside.length > 3 ? " compact" : ""}" data-field="outside">${outside}</div>
 <div class="weather">
-<p class="conditions cut">${escape(weather?.description ?? "--")} <span class="weather-status">${statuses[data.weather.status]}</span></p>
+<p class="conditions cut${weather?.source ? " source" : ""}${(weather?.description.length ?? 0) > 7 ? " compact" : ""}"><span class="cut">${escape(weather?.description ?? "--")}</span> <span class="weather-status">${statuses[data.weather.status]}</span></p>
 <p class="extrema"><span class="red">最高 ${measure(weather?.high, "°")}</span><span class="blue">最低 ${measure(weather?.low, "°")}</span></p>
-<p class="details">降水確率（次の1h） ${measure(weather?.rainChance, "%")}　風速 ${measure(weather?.wind, "m/s", 1)}</p></div>
+<p class="details">降水確率（${weather?.source ? "現在の時間帯" : "次の1h"}） ${measure(weather?.rainChance, "%")}　風速 ${measure(weather?.wind, "m/s", 1)}</p></div>
 <div class="metrics"><div class="indoor"><div>室温<strong>${measure(data.inside.temperature, "°C", 1)}</strong></div><div>湿度<strong>${measure(data.inside.humidity, "%")}</strong></div></div>
-<div class="fx"><span>USD/JPY <small>${statuses[data.fx.status] || "日次基準値"}</small></span><strong>${measure(fx?.rate, "", 2)}</strong></div></div></section>
-<section class="forecast" aria-label="翌日から7日間の予報">${forecast}</section>
+<div class="fx"><span>USD/JPY <small>${statuses[data.fx.status] || "日次基準値"}</small></span><strong>${measure(fx?.rate, "", 2)}</strong></div>
+${fx?.observedAt ? `<span class="fx-reference">基準日 ${escape(fx.observedAt.slice(5).replace("-", "/"))}</span>` : ""}</div></section>
+<section class="forecast" aria-label="翌日から7日間の予報">${weather?.source === "Open-Meteo" ? '<small class="weather-source">天気 Open-Meteo</small>' : ""}${forecast}</section>
 <section class="subscriptions" aria-label="サブスクリプション更新予定">
 <div class="sub-heading"><h2>サブスクリプション更新予定<span class="sub-status">${renewalStatus}</span></h2><span>Cycrio</span></div>
 <div class="renewals">${sorted

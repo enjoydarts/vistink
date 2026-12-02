@@ -5,12 +5,13 @@ umask 077
 vistink_smoke_dir=$(mktemp -d "${TMPDIR:-/tmp}/vistink-smoke.XXXXXX")
 vistink_renderer_pid=
 vistink_worker_pid=
+vistink_live_pid=
 cleanup() {
     status=$?
-    for pid in "$vistink_renderer_pid" "$vistink_worker_pid"; do
+    for pid in "$vistink_renderer_pid" "$vistink_worker_pid" "$vistink_live_pid"; do
         if [ -n "$pid" ]; then kill -TERM "$pid" 2>/dev/null || true; fi
     done
-    for pid in "$vistink_renderer_pid" "$vistink_worker_pid"; do
+    for pid in "$vistink_renderer_pid" "$vistink_worker_pid" "$vistink_live_pid"; do
         if [ -n "$pid" ]; then wait "$pid" 2>/dev/null || true; fi
     done
     rm -rf -- "$vistink_smoke_dir"
@@ -27,26 +28,39 @@ import hashlib, json, pathlib, secrets, sys
 path = pathlib.Path(sys.argv[1])
 key = secrets.token_urlsafe(32)
 (path/"device-token").write_text(key)
-(path/"fixture.vars").write_text(
-    "VISTINK_DATA_MODE=fixture\nVISTINK_RENDERER_PORT=8792\n"
+location = secrets.token_urlsafe(32)
+(path/"location-token").write_text(location)
+base = (
+    "VISTINK_RENDERER_PORT=8792\n"
     "VISTINK_DEVICE_TOKEN_SHA256S='" + json.dumps({"e1002-dev": hashlib.sha256(key.encode()).hexdigest()}) + "'\n"
     "VISTINK_RENDERER_TOKEN=" + secrets.token_urlsafe(32) + "\n"
+    "VISTINK_LOCATION_TOKEN_SHA256=" + hashlib.sha256(location.encode()).hexdigest() + "\n"
+    "VISTINK_CYCRIO_TOKEN=\n"
 )
+(path/"fixture.vars").write_text("VISTINK_DATA_MODE=fixture\n" + base)
+(path/"live.vars").write_text("VISTINK_DATA_MODE=live\n" + base)
 PY
 node --env-file="$vistink_smoke_dir/fixture.vars" scripts/serve-renderer.ts > "$vistink_smoke_dir/renderer.log" 2>&1 &
 vistink_renderer_pid=$!
-node node_modules/wrangler/bin/wrangler.js dev --local --local-protocol https --ip 127.0.0.1 --port 8791 \
+node node_modules/wrangler/bin/wrangler.js dev --local --local-protocol https --ip 127.0.0.1 --port 8791 --inspector-port 0 \
     --https-key-path "$vistink_smoke_dir/key.pem" --https-cert-path "$vistink_smoke_dir/cert.pem" \
     --persist-to "$vistink_smoke_dir/state" --env-file "$vistink_smoke_dir/fixture.vars" \
     --show-interactive-dev-session=false > "$vistink_smoke_dir/worker.log" 2>&1 &
 vistink_worker_pid=$!
+node node_modules/wrangler/bin/wrangler.js dev --local --local-protocol https --ip 127.0.0.1 --port 8793 --inspector-port 0 \
+    --https-key-path "$vistink_smoke_dir/key.pem" --https-cert-path "$vistink_smoke_dir/cert.pem" \
+    --persist-to "$vistink_smoke_dir/live-state" --env-file "$vistink_smoke_dir/live.vars" \
+    --show-interactive-dev-session=false > "$vistink_smoke_dir/live.log" 2>&1 &
+vistink_live_pid=$!
 python3 - "$vistink_smoke_dir" <<'PY'
 import hashlib, http.client, json, pathlib, ssl, sys, time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 path = pathlib.Path(sys.argv[1])
 context = ssl.create_default_context(cafile=str(path/"cert.pem"))
 token = (path/"device-token").read_text()
-def request(method, route, body=None, bearer=None):
-    connection = http.client.HTTPSConnection("127.0.0.1", 8791, context=context, timeout=20)
+def request(method, route, body=None, bearer=None, port=8791):
+    connection = http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=20)
     headers = {"Accept-Encoding": "identity"}
     if body is not None:
         headers["Content-Type"] = "application/json"
@@ -55,7 +69,7 @@ def request(method, route, body=None, bearer=None):
     # The firmware currently requests HTTP/1.0 to avoid transfer encoding.
     connection._http_vsn = 10
     connection._http_vsn_str = "HTTP/1.0"
-    headers["Host"] = "127.0.0.1:8791"
+    headers["Host"] = f"127.0.0.1:{port}"
     connection.request(method, route, body, headers)
     response = connection.getresponse()
     result = response.status, {k.lower(): v for k, v in response.getheaders()}, response.read()
@@ -64,7 +78,9 @@ def request(method, route, body=None, bearer=None):
 try:
     for _ in range(200):
         try:
-            if request("GET", "/healthz")[0] == 200 and "on 127.0.0.1" in (path/"renderer.log").read_text(): break
+            if (request("GET", "/healthz")[0] == 200 and request("GET", "/healthz", port=8793)[0] == 200
+                    and "on 127.0.0.1" in (path/"renderer.log").read_text()):
+                break
         except (OSError, http.client.HTTPException):
             pass
         time.sleep(0.1)
@@ -91,8 +107,28 @@ try:
     status, headers, frame = request("POST", route, data, token)
     assert status == 204 and not frame, status
     print("Local workerd over certificate-verified HTTPS/1.0: 401, 403, 200 192016 bytes and verified SHA-256, 204")
+    location_token = (path/"location-token").read_text()
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    def location_body(lat, seconds):
+        return json.dumps({"latitude": lat, "longitude": 140.371,
+                           "observed_at": (now - timedelta(seconds=seconds)).isoformat()})
+    older, newer = location_body(35.370, 20), location_body(36.400, 10)
+    assert request("POST", "/v1/location", older, location_token)[0] == 404
+    assert request("POST", "/v1/location", older, token, port=8793)[0] == 401
+    def location(body):
+        status, _, payload = request("POST", "/v1/location", body, location_token, port=8793)
+        assert b"latitude" not in payload
+        return status
+    assert location(location_body(91, 30)) == 422
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first, second = [future.result() for future in (executor.submit(location, older), executor.submit(location, newer))]
+    assert first in (204, 409) and second == 204, (first, second)
+    assert location(newer) == 204
+    assert location(older) == 409
+    assert location(location_body(37, 10)) == 409
+    print("Local SQLite Durable Object: distinct authorization, validation, concurrent movement and stale-event rejection")
 except Exception:
-    for log in ("worker.log", "renderer.log"):
+    for log in ("worker.log", "live.log", "renderer.log"):
         print(log, file=sys.stderr)
         print("\n".join((path/log).read_text().splitlines()[-20:]), file=sys.stderr)
     raise

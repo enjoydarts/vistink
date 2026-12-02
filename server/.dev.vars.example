@@ -2,3 +2,10 @@
 VISTINK_DATA_MODE=fixture
 VISTINK_DEVICE_TOKEN_SHA256S='{}'
 VISTINK_RENDERER_TOKEN=''
+
+# Live mode only. SHA-256 of a distinct 32-byte base64url location credential.
+VISTINK_LOCATION_TOKEN_SHA256=''
+# Read-only Cycrio API token. Leave blank to show 未設定.
+VISTINK_CYCRIO_TOKEN=''
+# To run with providers: VISTINK_DATA_MODE=live
+# Open-Meteo public API: VISTINK_OPEN_METEO=noncommercial

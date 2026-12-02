@@ -3,8 +3,11 @@ import { width, height } from "./dashboard.ts";
 import { quantize } from "./palette.ts";
 import type { Renderer } from "./renderer.ts";
 
-export function openChromium() {
-  return chromium.launch({ channel: process.env.VISTINK_BROWSER_CHANNEL });
+export function openChromium(chromiumSandbox = false) {
+  return chromium.launch({
+    channel: process.env.VISTINK_BROWSER_CHANNEL,
+    chromiumSandbox,
+  });
 }
 
 export class PlaywrightRenderer implements Renderer {

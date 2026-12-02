@@ -28,3 +28,30 @@ export async function readBounded(
     reader.releaseLock();
   }
 }
+
+export async function readRequestJson(
+  request: Request,
+  maximum: number,
+): Promise<unknown> {
+  const contentType = request.headers
+    .get("content-type")
+    ?.split(";")[0]
+    .trim()
+    .toLowerCase();
+  const declared = request.headers.get("content-length");
+  if (
+    contentType !== "application/json" ||
+    (declared !== null &&
+      (!/^\d+$/.test(declared) || Number(declared) > maximum))
+  )
+    return null;
+  try {
+    return JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(
+        await readBounded(request.body, maximum),
+      ),
+    );
+  } catch {
+    return null;
+  }
+}

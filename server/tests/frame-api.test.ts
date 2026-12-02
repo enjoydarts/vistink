@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { fixtureDashboard } from "../fixtures/frame.ts";
 import { sha256 } from "../src/frame.ts";
 import {
   frameApp,
@@ -33,6 +34,7 @@ function harness() {
   const services: FrameServices = {
     deviceTokens,
     now: () => new Date(timestamp),
+    buildDashboard: async (data, now) => fixtureDashboard(data, now),
     allowed: async () => !limited,
     read: async (id) => cache.get(id) ?? null,
     write: async (id, stored) => {
