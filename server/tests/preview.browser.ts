@@ -38,8 +38,13 @@ test("800×480 Japanese fixture is rasterized and the reference landmarks retain
       [0, 1],
     );
 
+    // Chromium's font hinting differs between Linux and macOS.
+    const goldenPath =
+      process.platform === "linux"
+        ? "golden/demo-6color-linux.png"
+        : "golden/demo-6color.png";
     const golden = await readFile(
-      new URL("golden/demo-6color.png", import.meta.url),
+      new URL(goldenPath, import.meta.url),
       "base64",
     );
     const page = await browser.newPage();

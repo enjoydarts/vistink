@@ -112,7 +112,7 @@ frameApp.post("/v1/devices/:id/frame", async (context) => {
     // Includes displayed content and the layout. The local raster pipeline
     // revision covers font and color-conversion changes outside the HTML.
     const semanticSha256 = await sha256(
-      "noto-jp-c2f3b4d/palette-v1\n" +
+      "noto-jp-c2f3b4d/raster-v2\n" +
         dashboardHtml({ ...dashboard, renderedAt: canonicalTime }),
     );
     let frame = await service.read(id);
