@@ -7,6 +7,7 @@
 #include <esp_wifi.h>
 #include <mbedtls/x509_crt.h>
 
+#include <algorithm>
 #include <atomic>
 #include <memory>
 #include <new>
@@ -19,13 +20,44 @@ namespace {
 
 constexpr uint32_t kSetupDurationMs = 5 * 60 * 1000UL;
 constexpr uint32_t kSaveRequestMs = 5000;
+constexpr uint16_t kMaxScannedAccessPoints = 64;
 
 enum class SetupState { active, saving, saved, closed };
 
 struct SetupSession {
     uint32_t opened = 0;
     std::atomic<SetupState> state{SetupState::active};
+    String networks;
 };
+
+void scanSetupNetworks(SetupSession& session) {
+    auto accessPoints = std::unique_ptr<wifi_ap_record_t[]>(
+        new (std::nothrow) wifi_ap_record_t[kMaxScannedAccessPoints]);
+    if (!accessPoints) return;
+    wifi_scan_config_t scan{};
+    scan.scan_type = WIFI_SCAN_TYPE_PASSIVE;
+    scan.scan_time.passive = 180;
+    uint16_t count = kMaxScannedAccessPoints;
+    if (esp_wifi_scan_start(&scan, true) != ESP_OK ||
+        esp_wifi_scan_get_ap_records(&count, accessPoints.get()) != ESP_OK) {
+        esp_wifi_clear_ap_list();
+        return;
+    }
+    std::sort(accessPoints.get(), accessPoints.get() + count,
+              [](const wifi_ap_record_t& lhs, const wifi_ap_record_t& rhs) { return lhs.rssi > rhs.rssi; });
+
+    JsonDocument document;
+    const auto choices = document.to<JsonArray>();
+    for (uint16_t index = 0; index < count; ++index) {
+        const auto& ap = accessPoints[index];
+        if (ap.authmode != WIFI_AUTH_WPA2_PSK || ap.pairwise_cipher != WIFI_CIPHER_TYPE_CCMP) continue;
+        const auto* ssid = reinterpret_cast<const char*>(ap.ssid);
+        appendSetupNetwork(choices, ssid, strnlen(ssid, sizeof(ap.ssid)));
+    }
+    if (!document.overflowed() && session.networks.reserve(measureJson(document))) {
+        serializeJson(document, session.networks);
+    }
+}
 
 esp_err_t reply(httpd_req_t* request, const char* status, const char* text,
                 const char* type = "text/plain; charset=utf-8") {
@@ -63,6 +95,19 @@ esp_err_t showPage(httpd_req_t* request) {
                       "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     httpd_resp_set_hdr(request, "Referrer-Policy", "no-referrer");
     return reply(request, "200 OK", kSetupPage, "text/html; charset=utf-8");
+}
+
+esp_err_t showNetworks(httpd_req_t* request) {
+    char host[24];
+    if (!readHeader(request, "Host", host) || !isSetupOrigin(host, kSetupOrigin)) {
+        return reply(request, "403 Forbidden", "Forbidden\n");
+    }
+    const auto& session = *static_cast<const SetupSession*>(request->user_ctx);
+    if (session.state.load() != SetupState::active || millis() - session.opened >= kSetupDurationMs) {
+        return reply(request, "409 Conflict", "Setup closing\n");
+    }
+    return reply(request, "200 OK", session.networks.isEmpty() ? "[]" : session.networks.c_str(),
+                 "application/json; charset=utf-8");
 }
 
 esp_err_t savePage(httpd_req_t* request) {
@@ -131,12 +176,18 @@ httpd_handle_t serveSetup(SetupSession& session) {
     get.uri = "/";
     get.method = HTTP_GET;
     get.handler = showPage;
+    httpd_uri_t networks{};
+    networks.uri = "/networks";
+    networks.method = HTTP_GET;
+    networks.handler = showNetworks;
+    networks.user_ctx = &session;
     httpd_uri_t post{};
     post.uri = "/settings";
     post.method = HTTP_POST;
     post.handler = savePage;
     post.user_ctx = &session;
     if (httpd_register_uri_handler(server, &get) != ESP_OK ||
+        httpd_register_uri_handler(server, &networks) != ESP_OK ||
         httpd_register_uri_handler(server, &post) != ESP_OK) {
         httpd_stop(server);
         return nullptr;
@@ -149,22 +200,17 @@ httpd_handle_t serveSetup(SetupSession& session) {
 SetupResult runSetupPortal(PresentSetup present, CancelSetup cancelled) {
     WiFi.persistent(false);
     if (!WiFi.mode(WIFI_STA)) return SetupResult::unavailable;
-    uint8_t random[10];
-    esp_fill_random(random, sizeof(random));
-    char password[2 * sizeof(random) + 1];
-    constexpr char hex[] = "0123456789abcdef";
-    for (size_t i = 0; i < sizeof(random); ++i) {
-        password[2 * i] = hex[random[i] >> 4];
-        password[2 * i + 1] = hex[random[i] & 15];
-    }
-    password[sizeof(password) - 1] = '\0';
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect(false, false);
+    char password[kSetupPassphraseDigits + 1];
+    makeSetupPassphrase(password, esp_random);
+    SetupSession session;
+    scanSetupNetworks(session);
+    if (!WiFi.mode(WIFI_OFF)) return SetupResult::unavailable;
     char ssid[32];
     snprintf(ssid, sizeof(ssid), "Vistink-Setup-%06lX",
              static_cast<unsigned long>((ESP.getEfuseMac() >> 24) & 0xffffff));
-    if (!present(ssid, password)) {
-        WiFi.mode(WIFI_OFF);
-        return SetupResult::unavailable;
-    }
+    if (!present(ssid, password)) return SetupResult::unavailable;
 
     const IPAddress address(192, 168, 4, 1);
     wifi_config_t actual{};
@@ -176,7 +222,6 @@ SetupResult runSetupPortal(PresentSetup present, CancelSetup cancelled) {
         return SetupResult::closed;
     }
 
-    SetupSession session;
     session.opened = millis();
     auto* server = serveSetup(session);
     if (!server) {

@@ -6,6 +6,29 @@
 using namespace vistink;
 
 int main() {
+    char passphrase[9]{};
+    const uint32_t samples[] = {UINT32_MAX, 23};
+    size_t attempt = 0;
+    makeSetupPassphrase(passphrase, [&] { return samples[attempt++]; });
+    assert(attempt == 2 && std::strcmp(passphrase, "00000023") == 0);
+    makeSetupPassphrase(passphrase, [] { return 99999999U; });
+    assert(std::strcmp(passphrase, "99999999") == 0);
+
+    JsonDocument detected;
+    const auto choices = detected.to<JsonArray>();
+    std::string scanned = "合成 <fixture>\"";
+    assert(appendSetupNetwork(choices, scanned.c_str(), scanned.size()));
+    assert(!appendSetupNetwork(choices, scanned.c_str(), scanned.size()));
+    scanned.clear();
+    assert(!appendSetupNetwork(choices, "", 0));
+    assert(!appendSetupNetwork(choices, "bad\xFF", 4));
+    assert(!appendSetupNetwork(choices, "line\nbreak", 10));
+    assert(appendSetupNetwork(choices, "0123456789abcdefghijklmnopqrstuv", 32));
+    assert(!appendSetupNetwork(choices, "0123456789abcdefghijklmnopqrstuvw", 33));
+    std::string json;
+    serializeJson(detected, json);
+    assert(json == R"JSON(["合成 <fixture>\"","0123456789abcdefghijklmnopqrstuv"])JSON");
+
     const std::string body = R"JSON({
         "origin":"https://setup.example.invalid",
         "deviceId":"e1002-test",

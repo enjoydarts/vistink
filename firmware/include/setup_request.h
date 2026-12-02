@@ -14,6 +14,15 @@ inline bool isSetupOrigin(const char* host, const char* origin) {
            std::strcmp(origin, kSetupOrigin) == 0;
 }
 
+inline bool appendSetupNetwork(JsonArray choices, const char* ssid, size_t length) {
+    if (!validSsid(ssid, length)) return false;
+    const JsonString name(ssid, length);
+    for (const auto choice : choices) {
+        if (choice.as<JsonString>() == name) return false;
+    }
+    return choices.add(name);
+}
+
 template <size_t Capacity>
 bool jsonSettingsText(char (&output)[Capacity], JsonVariantConst value) {
     const auto text = value.as<JsonString>();
