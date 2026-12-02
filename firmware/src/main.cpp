@@ -7,10 +7,13 @@
 #include <esp_sleep.h>
 #include <esp_system.h>
 #include <esp_timer.h>
+#include <esp_wifi.h>
 #include <time.h>
 
+#include "device_settings.h"
 #include "frame_client.h"
 #include "power_policy.h"
+#include "setup_portal.h"
 #include "sht4x.h"
 
 #if __has_include("wifi.local.h")
@@ -57,17 +60,17 @@ constexpr uint32_t kExpectedPsramSize = 8U * 1024U * 1024U;
 constexpr uint64_t kPanelDiagnosticTimeoutUs = 120ULL * 1000 * 1000;
 constexpr uint32_t kPanelMinimumGapMs = 60000;
 constexpr uint32_t kPanelMinimumUpdateMs = 5000;
-constexpr char kStorageNamespace[] = "vistink";
 constexpr char kFramePendingKey[] = "frame_pending";
 constexpr char kFrameHashKey[] = "frame_sha256";
 constexpr time_t kMinimumUtc = 1704067200;
-constexpr uint32_t kWakeStateTag = 0x56495301;
+constexpr uint32_t kWakeStateTag = 0x56495302;
 
 struct RetainedWakeState {
     uint32_t tag;
     uint32_t panelUtc;
     uint8_t failures;
     bool panelInProgress;
+    bool restoreSetupScreen;
 };
 
 RTC_NOINIT_ATTR RetainedWakeState wakeState;
@@ -81,12 +84,14 @@ struct Measurements {
 
 #if defined(VISTINK_FRAME_ORIGIN) && defined(VISTINK_FRAME_DEVICE_ID) && \
     defined(VISTINK_FRAME_DEVICE_TOKEN) && defined(VISTINK_FRAME_CA) && defined(VISTINK_NTP_SERVER)
-const vistink::FrameEndpoint frameEndpoint{VISTINK_FRAME_ORIGIN, VISTINK_FRAME_DEVICE_ID,
-                                           VISTINK_FRAME_DEVICE_TOKEN, VISTINK_FRAME_CA, VISTINK_NTP_SERVER};
+constexpr vistink::FrameEndpoint seedEndpoint{VISTINK_FRAME_ORIGIN, VISTINK_FRAME_DEVICE_ID,
+                                               VISTINK_FRAME_DEVICE_TOKEN, VISTINK_FRAME_CA, VISTINK_NTP_SERVER};
 #else
-const vistink::FrameEndpoint frameEndpoint{"", "", "", "", ""};
+constexpr vistink::FrameEndpoint seedEndpoint{"", "", "", "", "time.cloudflare.com"};
 #endif
 
+vistink::DeviceSettings deviceSettings;
+vistink::SettingsLoad settingsLoad = vistink::SettingsLoad::absent;
 bool patternAttempted = false;
 bool panelRefreshed = false;
 uint32_t lastPanelRefresh = 0;
@@ -94,6 +99,37 @@ bool operating = false;
 uint32_t stayAwakeUntil = 0;
 vistink::UpdateButton middleButton;
 vistink::BatteryEstimate latestBattery{-1, false};
+
+vistink::FrameEndpoint frameEndpoint() {
+    if (settingsLoad == vistink::SettingsLoad::loaded) {
+        return {deviceSettings.origin, deviceSettings.deviceId, deviceSettings.token, deviceSettings.ca,
+                seedEndpoint.ntpServer};
+    }
+    if (settingsLoad == vistink::SettingsLoad::absent) return seedEndpoint;
+    return {"", "", "", "", seedEndpoint.ntpServer};
+}
+
+void loadRuntimeSettings() {
+    settingsLoad = vistink::loadDeviceSettings(deviceSettings);
+    if (settingsLoad != vistink::SettingsLoad::loaded) {
+        deviceSettings.revision = 0;
+        deviceSettings.wifiCount = 0;
+        deviceSettings.updateMinutes = VISTINK_UPDATE_INTERVAL_MINUTES;
+        deviceSettings.quietStart = VISTINK_QUIET_START_JST_MINUTES;
+        deviceSettings.quietEnd = VISTINK_QUIET_END_JST_MINUTES;
+    }
+#if defined(VISTINK_DIAGNOSTIC_WIFI_SSID) && defined(VISTINK_DIAGNOSTIC_WIFI_PASSWORD)
+    if (settingsLoad == vistink::SettingsLoad::absent) {
+        auto& seed = deviceSettings.wifi[0];
+        constexpr char ssid[] = VISTINK_DIAGNOSTIC_WIFI_SSID;
+        constexpr char password[] = VISTINK_DIAGNOSTIC_WIFI_PASSWORD;
+        if (vistink::copySettingsText(seed.ssid, ssid, sizeof(ssid) - 1) &&
+            vistink::copySettingsText(seed.password, password, sizeof(password) - 1) &&
+            vistink::validWifiProfile(seed)) deviceSettings.wifiCount = 1;
+    }
+#endif
+    operating = deviceSettings.wifiCount && vistink::configured(frameEndpoint());
+}
 
 bool readIndoor(vistink::IndoorReading& reading) {
     if (!Wire.begin(kSda, kScl)) {
@@ -149,37 +185,49 @@ Measurements measure() {
     return sample;
 }
 
-bool wifiConfigured() {
-#if defined(VISTINK_DIAGNOSTIC_WIFI_SSID) && defined(VISTINK_DIAGNOSTIC_WIFI_PASSWORD)
-    return sizeof(VISTINK_DIAGNOSTIC_WIFI_SSID) > 1 && sizeof(VISTINK_DIAGNOSTIC_WIFI_PASSWORD) > 1;
-#else
-    return false;
-#endif
-}
-
 bool connectWifi() {
-#if defined(VISTINK_DIAGNOSTIC_WIFI_SSID) && defined(VISTINK_DIAGNOSTIC_WIFI_PASSWORD)
-    if (!wifiConfigured()) {
+    if (!deviceSettings.wifiCount) {
         Serial1.println("Wi-Fi: unconfigured");
         return false;
     }
+    const uint32_t start = millis();
+    constexpr uint32_t totalMs = 20000;
     WiFi.persistent(false);
-    WiFi.mode(WIFI_STA);
+    if (!WiFi.mode(WIFI_STA)) return false;
     WiFi.setAutoReconnect(false);
     WiFi.setMinSecurity(WIFI_AUTH_WPA2_PSK);
-    WiFi.begin(VISTINK_DIAGNOSTIC_WIFI_SSID, VISTINK_DIAGNOSTIC_WIFI_PASSWORD);
-    const uint32_t start = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) {
-        delay(100);
+    const uint8_t preferred = vistink::readPreferredWifi(deviceSettings);
+    for (uint8_t attempt = 0; attempt < deviceSettings.wifiCount; ++attempt) {
+        const uint32_t elapsed = millis() - start;
+        if (elapsed >= totalMs) break;
+        const auto remaining = totalMs - elapsed;
+        const auto remainingProfiles = deviceSettings.wifiCount - attempt;
+        const uint32_t budget = attempt == 0 && preferred < deviceSettings.wifiCount && remainingProfiles > 1
+                                ? remaining / 2 : remaining / remainingProfiles;
+        const uint8_t index = vistink::wifiProfileIndex(deviceSettings.wifiCount, preferred, attempt);
+        const auto& profile = deviceSettings.wifi[index];
+        const uint32_t trying = millis();
+        WiFi.begin(profile.ssid, profile.password);
+        while (millis() - trying < budget && millis() - start < totalMs) {
+            if (WiFi.status() == WL_CONNECTED) {
+                wifi_ap_record_t accessPoint{};
+                if (esp_wifi_sta_get_ap_info(&accessPoint) == ESP_OK &&
+                    std::strncmp(reinterpret_cast<const char*>(accessPoint.ssid), profile.ssid,
+                                 sizeof(accessPoint.ssid)) == 0) {
+                    if (accessPoint.authmode == WIFI_AUTH_WPA2_PSK &&
+                        accessPoint.pairwise_cipher == WIFI_CIPHER_TYPE_CCMP) {
+                        vistink::rememberPreferredWifi(deviceSettings, index);
+                        return true;
+                    }
+                    break;
+                }
+            }
+            delay(50);
+        }
+        WiFi.disconnect(false, false);
     }
-    if (WiFi.status() == WL_CONNECTED) {
-        return true;
-    }
-    Serial1.println("Wi-Fi: connection timed out");
+    Serial1.println("Wi-Fi: no compatible profile connected");
     WiFi.disconnect(true);
-#else
-    Serial1.println("Wi-Fi: unconfigured");
-#endif
     return false;
 }
 
@@ -196,7 +244,7 @@ void checkWifi() {
 
 bool lastDrawnDigest(vistink::FrameDigest& digest) {
     Preferences preferences;
-    return preferences.begin(kStorageNamespace, true) &&
+    return preferences.begin(vistink::kSettingsNamespace, true) &&
            !preferences.getBool(kFramePendingKey, true) &&
            preferences.getBytesLength(kFrameHashKey) == digest.size() &&
            preferences.getBytes(kFrameHashKey, digest.data(), digest.size()) == digest.size();
@@ -237,7 +285,27 @@ void drawFramePixels(EPaper& screen, const uint8_t* payload) {
     }
 }
 
-bool drawPanel(const uint8_t* payload, const vistink::FrameDigest* digest) {
+struct SetupPrompt {
+    const char* ssid;
+    const char* password;
+};
+
+void drawSetupPrompt(EPaper& screen, const SetupPrompt& prompt) {
+    screen.fillRect(0, 0, screen.width(), screen.height(), TFT_WHITE);
+    screen.setTextColor(TFT_BLACK, TFT_WHITE);
+    screen.drawString("Vistink Wi-Fi Setup", 48, 49, 4);
+    screen.drawFastHLine(48, 101, 704, TFT_BLACK);
+    screen.drawString("1. Join this Wi-Fi network", 48, 133, 2);
+    screen.drawString(prompt.ssid, 48, 161, 4);
+    screen.drawString("2. Enter this temporary password", 48, 228, 2);
+    screen.drawString(prompt.password, 48, 256, 4);
+    screen.drawString("3. Open this address in your browser", 48, 319, 2);
+    screen.drawString(vistink::kSetupOrigin, 48, 347, 4);
+    screen.drawString("Available for 5 minutes", 48, 423, 2);
+}
+
+bool drawPanel(const uint8_t* payload, const vistink::FrameDigest* digest,
+               const SetupPrompt* setup = nullptr) {
     const time_t now = time(nullptr);
     const uint32_t nowUtc = now >= kMinimumUtc ? static_cast<uint32_t>(now) : 0;
     const bool withinWakeGap = panelRefreshed && millis() - lastPanelRefresh < kPanelMinimumGapMs;
@@ -267,7 +335,7 @@ bool drawPanel(const uint8_t* payload, const vistink::FrameDigest* digest) {
     Preferences preferences;
     // An interrupted update may have left a different picture on the panel.
     // Keep the previous digest, but do not advertise it while pending is set.
-    if (!preferences.begin(kStorageNamespace, false) ||
+    if (!preferences.begin(vistink::kSettingsNamespace, false) ||
         preferences.putBool(kFramePendingKey, true) != 1 ||
         esp_timer_start_once(timeout, kPanelDiagnosticTimeoutUs) != ESP_OK) {
         esp_timer_delete(timeout);
@@ -276,7 +344,9 @@ bool drawPanel(const uint8_t* payload, const vistink::FrameDigest* digest) {
     wakeState.panelInProgress = true;
     const uint32_t start = millis();
     screen.begin();
-    if (payload) {
+    if (setup) {
+        drawSetupPrompt(screen, *setup);
+    } else if (payload) {
         drawFramePixels(screen, payload);
     } else {
         drawColorPattern(screen);
@@ -311,14 +381,15 @@ void showPattern() {
 }
 
 bool checkFrame(const Measurements& sample) {
-    if (!vistink::configured(frameEndpoint)) {
+    const auto endpoint = frameEndpoint();
+    if (!vistink::configured(endpoint)) {
         Serial1.println("Frame endpoint unconfigured");
         return false;
     }
     if (!connectWifi()) return false;
     vistink::FrameDigest previous{};
     const auto* acknowledged = lastDrawnDigest(previous) ? &previous : nullptr;
-    auto frame = vistink::downloadFrame(frameEndpoint, sample.hasIndoor ? &sample.indoor : nullptr,
+    auto frame = vistink::downloadFrame(endpoint, sample.hasIndoor ? &sample.indoor : nullptr,
                                         sample.millivolts, sample.battery.percent, acknowledged);
     WiFi.disconnect(true);
 
@@ -352,17 +423,14 @@ uint16_t quietRemaining() {
     constexpr time_t jstOffsetSeconds = 9 * 60 * 60;
     constexpr time_t secondsPerDay = 24 * 60 * 60;
     const int minute = ((current % secondsPerDay) + jstOffsetSeconds) % secondsPerDay / 60;
-    return vistink::quietMinutesRemaining(minute, VISTINK_QUIET_START_JST_MINUTES,
-                                          VISTINK_QUIET_END_JST_MINUTES);
+    return vistink::quietMinutesRemaining(minute, deviceSettings.quietStart, deviceSettings.quietEnd);
 }
 
-void sleepUntilNextCheck() {
-    const uint16_t minutes = vistink::nextWakeMinutes(VISTINK_UPDATE_INTERVAL_MINUTES,
-                                                      wakeState.failures, latestBattery, quietRemaining());
+void sleepFor(uint64_t microseconds) {
     // This code runs only outside configuration and maintenance work.
     WiFi.mode(WIFI_OFF);
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
-    if (esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(minutes) * 60000000ULL) != ESP_OK) {
+    if (esp_sleep_enable_timer_wakeup(microseconds) != ESP_OK) {
         Serial1.println("Timer wake configuration failed");
         stayAwakeUntil = millis() + 5000;
         return;
@@ -373,15 +441,22 @@ void sleepUntilNextCheck() {
             Serial1.println("Button wake configuration failed");
         }
     }
-    Serial1.printf("Sleeping for up to %u minutes (failures %u)\n",
-                   static_cast<unsigned>(minutes), static_cast<unsigned>(wakeState.failures));
     Serial1.flush();
     esp_deep_sleep_start();
 }
 
+void sleepUntilNextCheck() {
+    const uint16_t minutes = vistink::nextWakeMinutes(deviceSettings.updateMinutes,
+                                                      wakeState.failures, latestBattery, quietRemaining());
+    Serial1.printf("Sleeping for up to %u minutes (failures %u)\n",
+                   static_cast<unsigned>(minutes), static_cast<unsigned>(wakeState.failures));
+    sleepFor(static_cast<uint64_t>(minutes) * 60000000ULL);
+}
+
 void startMaintenance() {
     stayAwakeUntil = millis() + vistink::kMaintenanceSeconds * 1000UL;
-    Serial1.println("Maintenance mode for up to 10 minutes. Send p for the color pattern or f to check a frame.");
+    Serial1.println("Maintenance mode for 10 minutes. Hold the middle button again for Wi-Fi setup.");
+    Serial1.println("Send p for the color pattern or f to check a frame.");
 }
 
 void tryRefresh(const Measurements& sample) {
@@ -391,6 +466,40 @@ void tryRefresh(const Measurements& sample) {
     }
     const bool success = checkFrame(sample);
     if (operating) wakeState.failures = vistink::recordCheck(wakeState.failures, success);
+}
+
+void configureDevice() {
+    if (measure().battery.critical) {
+        Serial1.println("Setup deferred due to critical battery voltage");
+        return;
+    }
+    const auto result = vistink::runSetupPortal(
+        [](const char* ssid, const char* password) {
+            const SetupPrompt prompt{ssid, password};
+            return drawPanel(nullptr, nullptr, &prompt);
+        },
+        []() {
+            return middleButton.sample(millis(), digitalRead(kMiddleButton) == LOW) ==
+                   vistink::ButtonAction::maintenance;
+        });
+    if (result == vistink::SetupResult::unavailable) {
+        Serial1.println("Setup could not start");
+        return;
+    }
+    Serial1.println(result == vistink::SetupResult::saved ? "Settings saved" : "Setup closed");
+    loadRuntimeSettings();
+    stayAwakeUntil = 0;
+    if (!operating) return;
+    if (result == vistink::SetupResult::saved) wakeState.failures = 0;
+
+    const uint32_t sincePrompt = millis() - lastPanelRefresh;
+    if (sincePrompt < kPanelMinimumGapMs) {
+        wakeState.restoreSetupScreen = true;
+        sleepFor(static_cast<uint64_t>(kPanelMinimumGapMs - sincePrompt) * 1000ULL);
+        return;
+    }
+    tryRefresh(measure());
+    sleepUntilNextCheck();
 }
 
 void reportMeasurements(const Measurements& sample) {
@@ -412,7 +521,7 @@ void setup() {
     const auto wakeCause = esp_sleep_get_wakeup_cause();
     const auto resetReason = esp_reset_reason();
     if (wakeState.tag != kWakeStateTag || resetReason == ESP_RST_POWERON || resetReason == ESP_RST_BROWNOUT) {
-        wakeState = {kWakeStateTag, 0, 0, false};
+        wakeState = {kWakeStateTag, 0, 0, false, false};
     }
     const bool interruptedPanel = wakeState.panelInProgress;
     wakeState.panelInProgress = false;
@@ -430,10 +539,11 @@ void setup() {
                   static_cast<unsigned long>(ESP.getPsramSize()));
     reportMeasurements(sample);
 
-    operating = wifiConfigured() && vistink::configured(frameEndpoint);
+    loadRuntimeSettings();
     if (!operating) {
         checkWifi();
-        Serial1.println("USB diagnostics. Send p for the color pattern or f to check a frame.");
+        Serial1.println("USB diagnostics. Hold the middle button to enter maintenance.");
+        Serial1.println("Send p for the color pattern or f to check a frame.");
         return;
     }
 
@@ -448,6 +558,8 @@ void setup() {
         return;
     }
 
+    const bool restoreSetupScreen = wakeState.restoreSetupScreen;
+    wakeState.restoreSetupScreen = false;
     if (buttonWake || digitalRead(kMiddleButton) == LOW) {
         const uint32_t started = millis();
         while (millis() - started < 2000) {
@@ -464,14 +576,17 @@ void setup() {
             delay(10);
         }
     }
-    if (!quietRemaining()) tryRefresh(sample);
+    if (restoreSetupScreen || !quietRemaining()) tryRefresh(sample);
     sleepUntilNextCheck();
 }
 
 void loop() {
     const auto action = middleButton.sample(millis(), digitalRead(kMiddleButton) == LOW);
     if (action == vistink::ButtonAction::refresh) tryRefresh(measure());
-    if (operating && action == vistink::ButtonAction::maintenance && !latestBattery.critical) startMaintenance();
+    if (action == vistink::ButtonAction::maintenance && !latestBattery.critical) {
+        if (stayAwakeUntil && static_cast<int32_t>(stayAwakeUntil - millis()) > 0) configureDevice();
+        else startMaintenance();
+    }
 
     if (Serial1.available()) {
         const int command = Serial1.read();

@@ -1,5 +1,5 @@
 #include "frame_client.h"
-#include "frame_http.h"
+#include "device_settings.h"
 
 #include <ArduinoJson.h>
 #include <WiFi.h>
@@ -11,39 +11,6 @@
 
 namespace vistink {
 namespace {
-
-bool identifier(const char* value, size_t minimum, size_t maximum) {
-    const size_t length = std::strlen(value);
-    if (length < minimum || length > maximum) return false;
-    for (const char* cursor = value; *cursor; ++cursor) {
-        const char letter = *cursor;
-        const bool valid = (letter >= 'a' && letter <= 'z') ||
-                           (letter >= 'A' && letter <= 'Z') ||
-                           (letter >= '0' && letter <= '9') || letter == '-' || letter == '_';
-        if (!valid) return false;
-    }
-    return true;
-}
-
-bool displayableSsid(const String& ssid) {
-    if (ssid.isEmpty() || ssid.length() > 32) return false;
-    const auto* bytes = reinterpret_cast<const uint8_t*>(ssid.c_str());
-    for (size_t index = 0; index < ssid.length();) {
-        const uint8_t lead = bytes[index++];
-        if (lead < 0x20 || lead == 0x7f) return false;
-        if (lead < 0x80) continue;
-        if (lead < 0xc2 || lead > 0xf4) return false;
-        const size_t trailing = lead < 0xe0 ? 1 : (lead < 0xf0 ? 2 : 3);
-        if (index + trailing > ssid.length()) return false;
-        const uint8_t second = bytes[index];
-        if ((lead == 0xe0 && second < 0xa0) || (lead == 0xed && second >= 0xa0) ||
-            (lead == 0xf0 && second < 0x90) || (lead == 0xf4 && second >= 0x90)) return false;
-        for (size_t tail = 0; tail < trailing; ++tail) {
-            if ((bytes[index++] & 0xc0) != 0x80) return false;
-        }
-    }
-    return true;
-}
 
 bool makeTelemetry(String& body, const IndoorReading* indoor,
                    uint32_t batteryMillivolts, int8_t batteryPercent, const FrameDigest* lastDrawn) {
@@ -69,7 +36,7 @@ bool makeTelemetry(String& body, const IndoorReading* indoor,
     wifi["ssid"] = nullptr;
     wifi["ipv4"] = nullptr;
     wifi["rssi_dbm"] = nullptr;
-    if (displayableSsid(ssid)) wifi["ssid"] = ssid;
+    if (validSsid(ssid.c_str(), ssid.length())) wifi["ssid"] = ssid;
     if (ip != IPAddress()) wifi["ipv4"] = ip.toString();
     if (rssi >= -127 && rssi <= 0) wifi["rssi_dbm"] = rssi;
     telemetry["last_frame_sha256"] = nullptr;
@@ -94,7 +61,7 @@ bool writeRequest(WiFiClientSecure& connection, const char* text, size_t size, u
 }
 
 bool credentialsConfigured(const FrameEndpoint& endpoint) {
-    return identifier(endpoint.id, 1, 64) && identifier(endpoint.token, 43, 43) &&
+    return validIdentifier(endpoint.id, 1, 64) && validIdentifier(endpoint.token, 43, 43) &&
            std::strncmp(endpoint.ca, "-----BEGIN CERTIFICATE-----", 27) == 0 &&
            endpoint.ntpServer[0] != '\0';
 }

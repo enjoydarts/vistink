@@ -54,6 +54,10 @@ jobs:
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror -Ifirmware/include firmware/test/power_policy_test.cpp -o /tmp/vistink-power-policy-tests
           /tmp/vistink-power-policy-tests
+      - name: Check device settings and station priority on the host
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -Ifirmware/include firmware/test/device_settings_test.cpp -o /tmp/vistink-device-settings-tests
+          /tmp/vistink-device-settings-tests
       - run: python3 firmware/test/check_partitions.py
       - name: Build E1002 firmware
         run: |
@@ -61,3 +65,7 @@ jobs:
           /tmp/vistink-pio/bin/pip install platformio==6.2.0
           /tmp/vistink-pio/bin/pio run -d firmware -e vistink_e1002
       - run: python3 firmware/test/check_partitions.py firmware/.pio/build/vistink_e1002/firmware.bin
+      - name: Check setup page request parsing on the host
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -Ifirmware/include -Ifirmware/.pio/libdeps/vistink_e1002/ArduinoJson/src firmware/test/setup_request_test.cpp -o /tmp/vistink-setup-request-tests
+          /tmp/vistink-setup-request-tests
