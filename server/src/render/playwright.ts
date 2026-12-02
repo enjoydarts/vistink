@@ -19,6 +19,7 @@ export class PlaywrightRenderer implements Renderer {
       viewport: { width, height },
       deviceScaleFactor: 1,
       serviceWorkers: "block",
+      javaScriptEnabled: false,
     });
     try {
       const page = await context.newPage();

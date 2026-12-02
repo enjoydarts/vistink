@@ -7,18 +7,26 @@
     "node": ">=24.12"
   },
   "scripts": {
-    "lint": "prettier --check package.json tsconfig.json src scripts fixtures tests",
-    "typecheck": "tsc --noEmit",
+    "lint": "prettier --check package.json tsconfig.json src scripts fixtures tests wrangler.jsonc",
+    "typecheck": "npm run worker:types && tsc --noEmit",
     "test": "node --test tests/*.test.ts",
     "test:browser": "node --test tests/*.browser.ts",
-    "build": "tsc",
+    "build": "npm run worker:types && tsc",
     "preview": "node scripts/preview.ts",
-    "check": "npm run lint && npm run typecheck && npm test && npm run build"
+    "check": "npm run lint && npm run typecheck && npm test && npm run build",
+    "worker:types": "wrangler types worker-configuration.d.ts --env-interface VistinkWorkerEnv --strict-vars=false",
+    "dev:worker": "wrangler dev --local --local-protocol https",
+    "dev:renderer": "node --env-file-if-exists=.dev.vars scripts/serve-renderer.ts",
+    "test:worker": "sh tests/worker-smoke.sh"
   },
   "devDependencies": {
     "@types/node": "24.19.2",
     "playwright": "1.65.1",
     "prettier": "3.10.1",
-    "typescript": "6.0.3"
+    "typescript": "6.0.3",
+    "wrangler": "4.170.0"
+  },
+  "dependencies": {
+    "hono": "4.13.23"
   }
 }

@@ -1,0 +1,4 @@
+# Local only. Generate independent credentials as shown in docs/setup.md.
+VISTINK_DATA_MODE=fixture
+VISTINK_DEVICE_TOKEN_SHA256S='{}'
+VISTINK_RENDERER_TOKEN=''

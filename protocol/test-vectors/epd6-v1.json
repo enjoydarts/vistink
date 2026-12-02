@@ -1,0 +1,8 @@
+{
+  "header_hex": "4550443601002003e00100ee02000000",
+  "first_payload_hex": "012345",
+  "fill_byte": 0,
+  "last_payload_hex": "543210",
+  "packet_size": 192016,
+  "sha256": "85644ed86d9933098b74e7bbfdefe8c735bd48f6a5ee78a6959f875b8240c3f0"
+}

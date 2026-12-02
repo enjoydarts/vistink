@@ -17,6 +17,8 @@
 node_modules/
 .pio/
 .wrangler/
+server/worker-configuration.d.ts
 server/dist/
 server/preview/
 firmware/include/wifi.local.h
+firmware/include/frame.local.h

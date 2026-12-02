@@ -10,6 +10,8 @@ permissions:
 jobs:
   preview:
     runs-on: ubuntu-24.04
+    env:
+      WRANGLER_SEND_METRICS: "false"
     defaults:
       run:
         working-directory: server
@@ -24,6 +26,7 @@ jobs:
       - run: npm run check
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
+      - run: npm run test:worker
       - run: npm run preview
 
   firmware:
@@ -38,6 +41,11 @@ jobs:
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror -Ifirmware/include firmware/test/sht4x_test.cpp -o /tmp/vistink-sht4x-test
           /tmp/vistink-sht4x-test
+      - name: Check the shared frame vector on the host
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -Ifirmware/include firmware/test/frame_test.cpp -lcrypto -o /tmp/vistink-frame-tests
+          digest=$(python3 protocol/test-vectors/generate.py /tmp/vistink-test-frame.epd6)
+          /tmp/vistink-frame-tests /tmp/vistink-test-frame.epd6 "$digest"
       - run: python3 firmware/test/check_partitions.py
       - name: Build E1002 firmware
         run: |

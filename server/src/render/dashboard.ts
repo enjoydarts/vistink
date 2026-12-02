@@ -194,6 +194,16 @@ function deviceFooter(
   <span class="version cut" title="Vistink v${escape(version ?? "--")}">Vistink v${escape(version ?? "--")}</span></footer>`;
 }
 
+function fontCss(base64?: string) {
+  return base64 && /^[A-Za-z0-9+/]+={0,2}$/.test(base64)
+    ? `@font-face { font-family: 'Vistink Noto'; src: url(data:font/ttf;base64,${base64}) format('truetype'); font-weight: 100 900; }`
+    : "";
+}
+
+export function embedDashboardFont(html: string, base64: string) {
+  return html.replace("<style>", () => "<style>" + fontCss(base64));
+}
+
 export function dashboardHtml(
   data: Dashboard,
   fontDataBase64?: string,
@@ -219,10 +229,7 @@ export function dashboardHtml(
     statuses[data.renewals.status] ||
     (sorted.length === 0 ? "更新予定なし" : "");
   const urgentThrough = dayOffset(today, 3);
-  const font =
-    fontDataBase64 && /^[A-Za-z0-9+/]+={0,2}$/.test(fontDataBase64)
-      ? `@font-face { font-family: 'Vistink Noto'; src: url(data:font/ttf;base64,${fontDataBase64}) format('truetype'); font-weight: 100 900; }`
-      : "";
+  const font = fontCss(fontDataBase64);
 
   return `<!doctype html>
 <html lang="ja">

@@ -1,0 +1,99 @@
+import { Hono } from "hono";
+import { fixtureDashboard, jstDate } from "../../fixtures/frame.ts";
+import { authorizeDevice } from "../auth/device.ts";
+import {
+  encodeFrame,
+  frameFormat,
+  frameLength,
+  hashPattern,
+  sha256,
+} from "../frame.ts";
+import { dashboardHtml } from "../render/dashboard.ts";
+import { readTelemetry } from "../telemetry.ts";
+
+export interface StoredFrame {
+  semanticSha256: string;
+  frameSha256: string;
+  bytes: ArrayBuffer;
+}
+
+export interface FrameServices {
+  deviceTokens?: string;
+  now(): Date;
+  allowed(id: string): Promise<boolean>;
+  read(id: string): Promise<StoredFrame | null>;
+  write(id: string, stored: StoredFrame): Promise<void>;
+  render(html: string): Promise<Uint8Array>;
+}
+
+export const frameApp = new Hono<{ Bindings: FrameServices }>();
+frameApp.use("*", async (context, next) => {
+  await next();
+  context.header("Cache-Control", "private, no-store, no-transform");
+  context.header("X-Content-Type-Options", "nosniff");
+});
+
+frameApp.get("/healthz", (context) => context.json({ status: "ok" }));
+frameApp.post("/v1/devices/:id/frame", async (context) => {
+  if (!context.req.url.startsWith("https://")) {
+    return context.json({ error: "https_required" }, 403);
+  }
+  const service = context.env;
+  const id = context.req.param("id");
+  try {
+    const auth = await authorizeDevice(
+      id,
+      context.req.header("authorization") ?? null,
+      service.deviceTokens,
+    );
+    if (auth === 401) {
+      context.header("WWW-Authenticate", "Bearer");
+      return context.json({ error: "authentication_required" }, 401);
+    }
+    if (auth === 403) return context.json({ error: "forbidden" }, 403);
+    if (auth === 503) return context.json({ error: "unavailable" }, 503);
+    if (!(await service.allowed(id))) {
+      context.header("Retry-After", "60");
+      return context.json({ error: "rate_limited" }, 429);
+    }
+    const telemetry = await readTelemetry(context.req.raw);
+    if (!telemetry) return context.json({ error: "invalid_telemetry" }, 422);
+
+    const now = service.now();
+    const dashboard = fixtureDashboard(telemetry, now);
+    const canonicalTime = new Date(
+      jstDate(now) + "T00:00:00+09:00",
+    ).toISOString();
+    // Includes displayed content and the layout. The local raster pipeline
+    // revision covers font and color-conversion changes outside the HTML.
+    const semanticSha256 = await sha256(
+      "noto-jp-c2f3b4d/palette-v1\n" +
+        dashboardHtml({ ...dashboard, renderedAt: canonicalTime }),
+    );
+    let frame = await service.read(id);
+    if (
+      frame?.semanticSha256 === semanticSha256 &&
+      frame.bytes.byteLength === frameLength &&
+      hashPattern.test(frame.frameSha256)
+    ) {
+      if (telemetry.last_frame_sha256 === frame.frameSha256)
+        return context.body(null, 204);
+    } else {
+      const bytes = encodeFrame(
+        await service.render(dashboardHtml(dashboard)),
+      ).buffer;
+      frame = { bytes, semanticSha256, frameSha256: await sha256(bytes) };
+      await service.write(id, frame);
+    }
+    return new Response(frame.bytes, {
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "Content-Length": String(frameLength),
+        "X-Frame-Format": frameFormat,
+        "X-Frame-SHA256": frame.frameSha256,
+      },
+    });
+  } catch {
+    return context.json({ error: "unavailable" }, 503);
+  }
+});

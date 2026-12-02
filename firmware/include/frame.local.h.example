@@ -1,0 +1,7 @@
+#pragma once
+
+#define VISTINK_FRAME_ORIGIN "https://vistink-local.example.invalid:8787"
+#define VISTINK_FRAME_DEVICE_ID "e1002-dev"
+#define VISTINK_FRAME_DEVICE_TOKEN ""
+#define VISTINK_FRAME_CA ""
+#define VISTINK_NTP_SERVER "time.cloudflare.com"
