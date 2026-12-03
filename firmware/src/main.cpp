@@ -16,6 +16,7 @@
 #include "firmware_version.h"
 #include "frame_client.h"
 #include "ota_client.h"
+#include "ota_prompt_bitmap.h"
 #include "power_policy.h"
 #include "setup_portal.h"
 #include "sht4x.h"
@@ -66,6 +67,7 @@ constexpr uint8_t kPanelBusy = 13;
 constexpr int kPanelPageRows = 40;
 constexpr char kFramePendingKey[] = "frame_pending";
 constexpr char kFrameHashKey[] = "frame_sha256";
+constexpr char kOtaPromptKey[] = "ota_prompt";
 constexpr time_t kMinimumUtc = 1704067200;
 constexpr uint32_t kWakeStateTag = 0x56495302;
 
@@ -367,14 +369,31 @@ void drawSetupPrompt(PanelScreen& screen, const SetupPrompt& prompt) {
     line("Available for 5 minutes", 423, 2);
 }
 
-bool drawPanel(const uint8_t* payload, const vistink::FrameDigest* digest,
-               const SetupPrompt* setup = nullptr) {
+void drawOtaPrompt(PanelScreen& screen) {
+    const auto centered = [&](const uint8_t* pixels, int width, int height, int y) {
+        screen.drawBitmap((screen.width() - width) / 2, y, pixels, width, height, GxEPD_BLACK);
+    };
+    centered(vistink::kOtaTitleBitmap, vistink::kOtaTitleWidth, vistink::kOtaTitleHeight, 172);
+    centered(vistink::kOtaWarningBitmap, vistink::kOtaWarningWidth, vistink::kOtaWarningHeight, 243);
+}
+
+uint32_t panelCooldownMs() {
     const time_t now = time(nullptr);
     const uint32_t nowUtc = now >= kMinimumUtc ? static_cast<uint32_t>(now) : 0;
-    const bool withinWakeGap = panelRefreshed && millis() - lastPanelRefresh < kPanelMinimumGapMs;
-    const bool withinRetainedGap = nowUtc && wakeState.panelUtc &&
-        (nowUtc < wakeState.panelUtc || nowUtc - wakeState.panelUtc < kPanelMinimumGapMs / 1000);
-    if (withinWakeGap || withinRetainedGap) {
+    const uint32_t localElapsed = panelRefreshed ? millis() - lastPanelRefresh : kPanelMinimumGapMs;
+    uint32_t retainedElapsed = kPanelMinimumGapMs;
+    if (nowUtc && wakeState.panelUtc) {
+        const uint32_t seconds = nowUtc >= wakeState.panelUtc ? nowUtc - wakeState.panelUtc : 0;
+        if (seconds < kPanelMinimumGapMs / 1000) retainedElapsed = seconds * 1000;
+    }
+    return kPanelMinimumGapMs - std::min({localElapsed, retainedElapsed, kPanelMinimumGapMs});
+}
+
+enum class PanelImage { pattern, dashboard, setup, ota };
+
+bool drawPanel(PanelImage image, const uint8_t* payload = nullptr,
+               const vistink::FrameDigest* digest = nullptr, const SetupPrompt* setup = nullptr) {
+    if (panelCooldownMs()) {
         Serial1.println("Panel update skipped: wait 60 seconds");
         return false;
     }
@@ -393,6 +412,7 @@ bool drawPanel(const uint8_t* payload, const vistink::FrameDigest* digest,
     // Keep the previous digest, but do not advertise it while pending is set.
     if (!preferences.begin(vistink::kSettingsNamespace, false) ||
         preferences.putBool(kFramePendingKey, true) != 1 ||
+        (image == PanelImage::ota && preferences.putBool(kOtaPromptKey, true) != 1) ||
         esp_timer_start_once(timeout, kPanelDiagnosticTimeoutUs) != ESP_OK) {
         esp_timer_delete(timeout);
         return false;
@@ -408,12 +428,11 @@ bool drawPanel(const uint8_t* payload, const vistink::FrameDigest* digest,
     screen.firstPage();
     int firstRow = 0;
     do {
-        if (setup) {
-            drawSetupPrompt(screen, *setup);
-        } else if (payload) {
-            drawFramePixels(screen, payload, firstRow);
-        } else {
-            drawColorPattern(screen, firstRow);
+        switch (image) {
+            case PanelImage::pattern: drawColorPattern(screen, firstRow); break;
+            case PanelImage::dashboard: drawFramePixels(screen, payload, firstRow); break;
+            case PanelImage::setup: drawSetupPrompt(screen, *setup); break;
+            case PanelImage::ota: drawOtaPrompt(screen); break;
         }
         firstRow += kPanelPageRows;
     } while (screen.nextPage());
@@ -440,6 +459,7 @@ bool drawPanel(const uint8_t* payload, const vistink::FrameDigest* digest,
 
     if (!digest) return true;
     return preferences.putBytes(kFrameHashKey, digest->data(), digest->size()) == digest->size() &&
+           (!preferences.isKey(kOtaPromptKey) || preferences.remove(kOtaPromptKey)) &&
            preferences.putBool(kFramePendingKey, false) == 1;
 }
 
@@ -448,7 +468,7 @@ void showPattern() {
         Serial1.println("Pattern already requested in this boot");
         return;
     }
-    patternAttempted = drawPanel(nullptr, nullptr);
+    patternAttempted = drawPanel(PanelImage::pattern);
 }
 
 bool checkFrame(const Measurements& sample) {
@@ -476,7 +496,7 @@ bool checkFrame(const Measurements& sample) {
     const auto result = vistink::applyFrame(
         frame.bytes.get(), vistink::kFrameLength, frame.advertised, acknowledged, vistink::hashFrame,
         [](const uint8_t* payload, const vistink::FrameDigest& digest) {
-            return drawPanel(payload, &digest);
+            return drawPanel(PanelImage::dashboard, payload, &digest);
         });
     using Result = vistink::FrameResult;
     switch (result) {
@@ -549,6 +569,31 @@ bool otaPower(bool fresh) {
     return enough;
 }
 
+void tryRefresh(const Measurements& sample) {
+    if (operating && sample.battery.critical) {
+        Serial1.println("Frame check deferred due to critical battery voltage");
+        return;
+    }
+    const bool success = checkFrame(sample);
+    if (operating) wakeState.failures = vistink::recordCheck(wakeState.failures, success);
+}
+
+bool otaPromptPending() {
+    Preferences preferences;
+    return preferences.begin(vistink::kSettingsNamespace, true) && preferences.getBool(kOtaPromptKey, false);
+}
+
+void restoreOtaDashboard(const Measurements& sample) {
+    if (!sample.battery.critical) {
+        if (const uint32_t wait = panelCooldownMs()) {
+            sleepFor(static_cast<uint64_t>(wait) * 1000ULL);
+            return;
+        }
+        tryRefresh(sample);
+    }
+    sleepUntilNextCheck();
+}
+
 void tryOta() {
     if (!inMaintenance() || settingsLoad != vistink::SettingsLoad::loaded || !operating) return;
     if (!VISTINK_OTA_PUBLIC_KEY[0]) {
@@ -560,21 +605,17 @@ void tryOta() {
         return;
     }
     if (!connectWifi()) return;
-    const bool installed = vistink::performOta(frameEndpoint(), otaPower);
+    const bool installed = vistink::performOta(frameEndpoint(), otaPower, []() {
+        if (!otaPower(true) || !drawPanel(PanelImage::ota)) return false;
+        Serial1.println("OTA update screen displayed");
+        return true;
+    });
     WiFi.mode(WIFI_OFF);
     if (installed) {
         Serial1.flush();
         esp_restart();
     }
-}
-
-void tryRefresh(const Measurements& sample) {
-    if (operating && sample.battery.critical) {
-        Serial1.println("Frame check deferred due to critical battery voltage");
-        return;
-    }
-    const bool success = checkFrame(sample);
-    if (operating) wakeState.failures = vistink::recordCheck(wakeState.failures, success);
+    if (otaPromptPending()) restoreOtaDashboard(measure());
 }
 
 void configureDevice() {
@@ -589,7 +630,7 @@ void configureDevice() {
     const auto result = vistink::runSetupPortal(deviceSettings,
         [](const char* ssid, const char* password) {
             const SetupPrompt prompt{ssid, password};
-            return drawPanel(nullptr, nullptr, &prompt);
+            return drawPanel(PanelImage::setup, nullptr, nullptr, &prompt);
         },
         []() {
             return middleButton.sample(millis(), digitalRead(kMiddleButton) == LOW) ==
@@ -676,6 +717,10 @@ void setup() {
     }
     if (sample.battery.critical) {
         sleepUntilNextCheck();
+        return;
+    }
+    if (otaPromptPending()) {
+        restoreOtaDashboard(sample);
         return;
     }
 

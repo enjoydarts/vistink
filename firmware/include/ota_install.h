@@ -4,7 +4,17 @@
 
 namespace vistink {
 
-enum class OtaInstall { ready, lowPower, interrupted, incompatible, integrityFailed, flashFailed };
+enum class OtaInstall {
+    ready, lowPower, interrupted, incompatible, integrityFailed, flashFailed, manifestRejected, promptFailed
+};
+
+template <typename Manifest, typename Prompt, typename Download>
+OtaInstall prepareOtaImage(Manifest readManifest, Prompt showPrompt, Download download) {
+    OtaManifest manifest{};
+    if (!readManifest(manifest)) return OtaInstall::manifestRejected;
+    if (!showPrompt()) return OtaInstall::promptFailed;
+    return download(manifest);
+}
 
 // The caller verifies the signed manifest and HTTP length before calling this.
 template <typename Read, typename Flash, typename Hash, typename Power>

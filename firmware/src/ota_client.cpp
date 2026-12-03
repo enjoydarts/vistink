@@ -109,7 +109,7 @@ OtaInstall downloadImage(const FrameEndpoint& endpoint, const esp_partition_t* s
 }
 }  // namespace
 
-bool performOta(const FrameEndpoint& endpoint, OtaPower power) {
+bool performOta(const FrameEndpoint& endpoint, OtaPower power, bool (*showPrompt)()) {
     if (!kPublicKey[0] || !otaChannel(kChannel) || !otaVersion(VISTINK_FW_VERSION)) {
         Serial1.println("OTA signing key or release configuration is missing");
         return false;
@@ -132,12 +132,20 @@ bool performOta(const FrameEndpoint& endpoint, OtaPower power) {
         Serial1.println("OTA deferred due to supply voltage");
         return false;
     }
-    OtaManifest manifest{};
-    if (!readManifest(endpoint, slot->size, manifest)) {
+    const auto result = prepareOtaImage(
+        [&](OtaManifest& manifest) { return readManifest(endpoint, slot->size, manifest); },
+        showPrompt,
+        [&](const OtaManifest& manifest) {
+            return power(true) ? downloadImage(endpoint, slot, manifest, power) : OtaInstall::lowPower;
+        });
+    if (result == OtaInstall::manifestRejected) {
         Serial1.println("OTA manifest unavailable or rejected");
         return false;
     }
-    const auto result = downloadImage(endpoint, slot, manifest, power);
+    if (result == OtaInstall::promptFailed) {
+        Serial1.println("OTA deferred: update screen could not be shown");
+        return false;
+    }
     if (result != OtaInstall::ready) {
         Serial1.printf("OTA interrupted or rejected (%d)\n", static_cast<int>(result));
         return false;

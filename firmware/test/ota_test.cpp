@@ -59,6 +59,29 @@ int main() {
         assert(otaVersion(input) == 0);
 
     assert(accept(manifest));
+    std::string preflightSteps;
+    const auto preflight = [&](bool signedManifest, bool promptShown) {
+        preflightSteps.clear();
+        return prepareOtaImage(
+            [&](OtaManifest& candidate) {
+                preflightSteps += 'M';
+                candidate = parsed;
+                return signedManifest;
+            },
+            [&]() {
+                preflightSteps += 'P';
+                return promptShown;
+            },
+            [&](const OtaManifest& candidate) {
+                preflightSteps += 'D';
+                assert(candidate.size == 1024 && std::strcmp(candidate.version, "0.1.1") == 0);
+                return OtaInstall::interrupted;
+            });
+    };
+    assert(preflight(false, true) == OtaInstall::manifestRejected && preflightSteps == "M");
+    assert(preflight(true, false) == OtaInstall::promptFailed && preflightSteps == "MP");
+    assert(preflight(true, true) == OtaInstall::interrupted && preflightSteps == "MPD");
+
     std::array<uint8_t, 1024> image{};
     image[0] = 0xe9;
     image[12] = 9;
