@@ -154,55 +154,99 @@ test("long synthetic values stay within their allocated areas and load the embed
   }
 });
 
-test("the USD/JPY rate and reference date occupy separate lines above the forecast", async () => {
+test("USD/JPY aligns with the weather rows and keeps the reference date above the rate", async () => {
   const browser = await openChromium();
   try {
     const page = await browser.newPage({
       viewport: { width: 800, height: 480 },
     });
-    for (const status of ["ready", "stale"] as const) {
-      await page.setContent(
-        dashboardHtml(
-          {
-            ...demo,
-            fx: { status, items: { rate: 158.42, observedAt: "2026-12-01" } },
-          },
-          font,
-        ),
-      );
+    const datedRate = { rate: 158.4, observedAt: "2026-12-01" };
+    const cases = [
+      {
+        fx: { status: "ready", items: datedRate },
+        rate: "158.40",
+        reference: "日次基準値 12/01",
+        statusLabel: "",
+      },
+      {
+        fx: { status: "stale", items: datedRate },
+        rate: "158.40",
+        reference: "日次基準値 12/01",
+        statusLabel: "古い情報",
+      },
+      { fx: demo.fx, rate: "158.42", reference: "日次基準値", statusLabel: "" },
+      {
+        fx: { status: "unavailable" },
+        rate: "--",
+        reference: "",
+        statusLabel: "取得不可",
+      },
+      {
+        fx: { status: "unconfigured" },
+        rate: "--",
+        reference: "",
+        statusLabel: "未設定",
+      },
+    ] as const;
+    for (const { fx, rate, reference, statusLabel } of cases) {
+      await page.setContent(dashboardHtml({ ...demo, fx }, font));
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
-      const value = page.getByText("158.42", { exact: true });
-      const reference = page.getByText("日次基準値 12/01", { exact: true });
+      const panel = page.locator(".fx");
+      const value = panel.getByText(rate, { exact: true });
+      const captionBox = (await panel.getByText("USD/JPY").boundingBox())!;
       const rateBox = (await value.boundingBox())!;
-      const dateBox = (await reference.boundingBox())!;
+      const weatherLabel = (await page
+        .locator(".details dt")
+        .first()
+        .boundingBox())!;
+      const weatherValue = (await page
+        .locator(".details dd")
+        .first()
+        .boundingBox())!;
       const forecastBox = (await page.locator(".forecast").boundingBox())!;
       assert.ok(
-        rateBox.y + rateBox.height <= dateBox.y,
-        "rate and reference date overlap",
+        captionBox.y + captionBox.height <= rateBox.y,
+        "USD/JPY caption must be above the rate",
       );
+      assert.equal(rateBox.x, captionBox.x);
+      assert.equal(captionBox.y, weatherLabel.y);
+      assert.equal(rateBox.y, weatherValue.y);
       assert.ok(
-        dateBox.y + dateBox.height <= forecastBox.y,
-        "reference date overlaps the forecast",
+        rateBox.y + rateBox.height < forecastBox.y,
+        "rate overlaps the forecast",
       );
       assert.ok(
         await value.evaluate(
           (element) => parseFloat(getComputedStyle(element).fontSize) >= 26,
         ),
       );
-      assert.ok(
-        await reference.evaluate(
-          (element) => parseFloat(getComputedStyle(element).fontSize) >= 14,
-        ),
-      );
-      const stale = page.getByText("古い情報", { exact: true });
-      if (status === "stale") {
-        const staleBox = (await stale.boundingBox())!;
+      const dateLabel = panel.getByText(/日次基準値/);
+      if (reference) {
+        assert.equal(await dateLabel.textContent(), reference);
+        const dateBox = (await dateLabel.boundingBox())!;
+        assert.equal(dateBox.y, captionBox.y);
+        assert.ok(dateBox.x > captionBox.x + captionBox.width);
         assert.ok(
-          dateBox.x + dateBox.width < staleBox.x,
-          "stale marking overlaps the date",
+          await dateLabel.evaluate(
+            (element) => parseFloat(getComputedStyle(element).fontSize) >= 14,
+          ),
         );
       } else {
-        assert.equal(await stale.count(), 0);
+        assert.equal(await dateLabel.count(), 0);
+      }
+      if ("items" in fx && fx.items.observedAt) {
+        assert.equal(await dateLabel.getAttribute("datetime"), "2026-12-01");
+      }
+
+      const status = panel.getByText(/^(古い情報|取得不可|未設定)$/);
+      if (statusLabel) {
+        assert.equal(await status.textContent(), statusLabel);
+        const statusBox = (await status.boundingBox())!;
+        assert.ok(statusBox.x > rateBox.x + rateBox.width);
+        assert.ok(statusBox.y >= rateBox.y);
+        assert.ok(statusBox.y + statusBox.height <= rateBox.y + rateBox.height);
+      } else {
+        assert.equal(await status.count(), 0);
       }
     }
   } finally {

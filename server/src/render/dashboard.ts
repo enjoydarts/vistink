@@ -61,11 +61,11 @@ h1 { font-size: 25px; white-space: nowrap; }
 .indoor { display: grid; grid-template-columns: 1fr 80px; font-size: 14px; line-height: 19px; }
 .indoor strong { display: block; font-size: 29px; line-height: 35px; }
 .indoor div:last-child strong { text-align: right; }
-.fx { margin-top: 7px; white-space: nowrap; }
-.fx-rate, .fx-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-.fx-rate { font-size: 16px; line-height: 22px; }
+.fx { margin-top: 8px; font-size: 14px; white-space: nowrap; }
+.fx-caption, .fx-rate { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.fx-caption { line-height: 19px; }
 .fx-rate strong { font-size: 28px; line-height: 32px; }
-.fx-meta { margin-top: 2px; font-size: 14px; line-height: 18px; }
+.fx-rate span { font-weight: 700; line-height: 19px; }
 .forecast { top: 190px; height: 107px; border-top: 1px solid; border-bottom: 2px solid; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); padding: 13px 0 14px; }
 .day { text-align: center; display: grid; grid-template-rows: 16px 42px 23px; place-items: center; }
 .day + .day { border-left: 1px solid; }
@@ -246,9 +246,8 @@ ${weatherIcon(weather?.icon ?? "unknown")}
 </dl></div>
 <div class="metrics"><div class="indoor"><div>室温<strong>${measure(data.inside.temperature, "°C", 1)}</strong></div><div>湿度<strong>${measure(data.inside.humidity, "%")}</strong></div></div>
 <div class="fx">
-<p class="fx-rate"><span>USD/JPY</span><strong>${measure(fx?.rate, "", 2)}</strong></p>
-<p class="fx-meta">${fxDate ? `<time datetime="${escape(fxDate)}">日次基準値 ${escape(fxDate.slice(5).replace("-", "/"))}</time>` : ""}
-${fxStatus ? `<strong>${fxStatus}</strong>` : fxDate ? "" : "日次基準値"}</p>
+<p class="fx-caption"><span>USD/JPY</span>${fxDate ? `<time datetime="${escape(fxDate)}">日次基準値 ${escape(fxDate.slice(5).replace("-", "/"))}</time>` : fxStatus ? "" : "<span>日次基準値</span>"}</p>
+<p class="fx-rate"><strong>${measure(fx?.rate, "", 2)}</strong>${fxStatus ? `<span>${fxStatus}</span>` : ""}</p>
 </div></div></section>
 <section class="forecast" aria-label="翌日から7日間の予報">${forecast}</section>
 <section class="subscriptions" aria-label="サブスクリプション更新予定">
