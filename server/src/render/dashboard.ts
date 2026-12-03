@@ -46,14 +46,17 @@ h1 { font-size: 25px; white-space: nowrap; }
 .current > svg { position: absolute; top: 29px; left: 7px; width: 84px; height: 84px; }
 .outside { position: absolute; left: 96px; top: 17px; width: 182px; font-size: 82px; line-height: 1.25; font-weight: 700; white-space: nowrap; }
 .outside.compact { font-size: 62px; top: 38px; }
-.weather { position: absolute; left: 282px; top: 28px; width: 240px; }
-.conditions { font-size: 25px; font-weight: 700; line-height: 38px; }
-.conditions.source { display: flex; gap: 5px; align-items: baseline; height: 38px; }
+.weather { position: absolute; left: 282px; top: 20px; width: 240px; }
+.conditions { height: 34px; font-size: 25px; font-weight: 700; line-height: 34px; }
+.conditions.source { display: flex; gap: 5px; align-items: baseline; }
 .conditions.source .weather-status { flex-shrink: 0; }
 .conditions.compact { font-size: 17px; }
 .weather-status, .sub-status { font-size: 12px; font-weight: 400; }
-.extrema { display: flex; justify-content: space-between; padding-right: 46px; font-size: 21px; font-weight: 700; white-space: nowrap; }
-.details { margin-top: 10px; font-size: 12px; white-space: nowrap; }
+.extrema { display: flex; justify-content: space-between; padding-right: 46px; font-size: 21px; font-weight: 700; line-height: 28px; white-space: nowrap; }
+.details { display: grid; grid-template-columns: 150px 1fr; margin: 4px 0 0; font-size: 13px; line-height: 19px; white-space: nowrap; }
+.details dt small { font-size: 12px; }
+.details dd { margin: 0; font-size: 24px; font-weight: 700; line-height: 32px; }
+.details dd small { margin-left: 3px; font-size: 14px; }
 .metrics { position: absolute; top: 16px; left: 530px; width: 230px; height: 121px; border-left: 1px solid; padding: 8px 0 0 19px; }
 .indoor { display: grid; grid-template-columns: 1fr 80px; font-size: 14px; line-height: 19px; }
 .indoor strong { display: block; font-size: 29px; line-height: 35px; }
@@ -206,6 +209,7 @@ export function dashboardHtml(
   const fxStatus = statuses[data.fx.status];
   const renewals = sectionItems(data.renewals);
   const outside = measure(weather?.outside, "°");
+  const wind = measure(weather?.wind, "", 1);
   const location = escape(data.location ?? "未設定");
   const forecastByDate = new Map(
     weather?.forecast.map((day) => [day.date, day]) ?? [],
@@ -236,7 +240,10 @@ ${weatherIcon(weather?.icon ?? "unknown")}
 <div class="weather">
 <p class="conditions cut${weather?.source ? " source" : ""}${(weather?.description.length ?? 0) > 7 ? " compact" : ""}"><span class="cut">${escape(weather?.description ?? "--")}</span> <span class="weather-status">${statuses[data.weather.status]}</span></p>
 <p class="extrema"><span class="red">最高 ${measure(weather?.high, "°")}</span><span class="blue">最低 ${measure(weather?.low, "°")}</span></p>
-<p class="details">降水確率（${weather?.source ? "現在の時間帯" : "次の1h"}） ${measure(weather?.rainChance, "%")}　風速 ${measure(weather?.wind, "m/s", 1)}</p></div>
+<dl class="details">
+<div><dt>降水確率<small>（${weather?.source ? "現在の時間帯" : "次の1h"}）</small></dt><dd>${measure(weather?.rainChance, "%")}</dd></div>
+<div><dt>風速</dt><dd>${wind}${wind === "--" ? "" : "<small>m/s</small>"}</dd></div>
+</dl></div>
 <div class="metrics"><div class="indoor"><div>室温<strong>${measure(data.inside.temperature, "°C", 1)}</strong></div><div>湿度<strong>${measure(data.inside.humidity, "%")}</strong></div></div>
 <div class="fx">
 <p class="fx-rate"><span>USD/JPY</span><strong>${measure(fx?.rate, "", 2)}</strong></p>

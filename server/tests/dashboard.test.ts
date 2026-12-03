@@ -10,6 +10,7 @@ test("renders Japanese date, seven forecast cells and five subscription columns"
   assert.match(html, /Vistink v0\.1\.0/);
   assert.match(html, /¥33,600/);
   assert.match(html, /\$25\.00/);
+  assert.match(html, /降水確率<small>（次の1h）<\/small>/);
   assert.equal(html.match(/class="day"/g)?.length, 7);
   assert.equal(html.match(/class="renewal"/g)?.length, 5);
   assert.doesNotMatch(html, /<script/);
@@ -37,9 +38,22 @@ test("renders weather and renewals without provider labels in the device image",
   });
   assert.equal(html.includes("天気 Open-Meteo"), false);
   assert.equal(html.includes(">Cycrio<"), false);
-  assert.match(html, /降水確率（現在の時間帯）/);
+  assert.match(html, /降水確率<small>（現在の時間帯）<\/small>/);
   assert.match(html, /サブスクリプション更新予定/);
   assert.match(html, /\$5\.00/);
+});
+
+test("shows missing precipitation and wind readings without units", () => {
+  assert.ok("items" in stress.weather);
+  const html = dashboardHtml({
+    ...stress,
+    weather: {
+      ...stress.weather,
+      items: { ...stress.weather.items, wind: null },
+    },
+  });
+  assert.match(html, /降水確率<small>[^<]+<\/small><\/dt><dd>--<\/dd>/);
+  assert.match(html, /風速<\/dt><dd>--<\/dd>/);
 });
 
 test("distinguishes empty, stale, unavailable and unconfigured data", () => {

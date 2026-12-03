@@ -209,3 +209,67 @@ test("the USD/JPY rate and reference date occupy separate lines above the foreca
     await browser.close();
   }
 });
+
+test("weather values are legible under their labels at the largest supported readings", async () => {
+  assert.ok("items" in stress.weather);
+  const browser = await openChromium();
+  try {
+    const page = await browser.newPage({
+      viewport: { width: 800, height: 480 },
+    });
+    await page.setContent(
+      dashboardHtml(
+        {
+          ...stress,
+          weather: {
+            ...stress.weather,
+            items: {
+              ...stress.weather.items,
+              source: "Open-Meteo",
+              rainChance: 100,
+              wind: 150,
+            },
+          },
+        },
+        font,
+      ),
+    );
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+    const details = page.locator(".details");
+    const values = details.getByText(/100%|150\.0m\/s/);
+    const fontSizes = await values.evaluateAll((elements) =>
+      elements.map((element) => parseFloat(getComputedStyle(element).fontSize)),
+    );
+    assert.deepEqual(
+      fontSizes.map((size) => size >= 22),
+      [true, true],
+    );
+
+    const labels = details.getByText(/^(降水確率（現在の時間帯）|風速)$/);
+    assert.equal(await labels.count(), 2);
+    const extrema = (await page.locator(".extrema").boundingBox())!;
+    const forecast = (await page.locator(".forecast").boundingBox())!;
+    const indoor = (await page.locator(".metrics").boundingBox())!;
+    const windLabel = (await labels.nth(1).boundingBox())!;
+    for (const index of [0, 1]) {
+      const label = (await labels.nth(index).boundingBox())!;
+      const value = (await values.nth(index).boundingBox())!;
+      const rightEdge = index === 0 ? windLabel.x : indoor.x;
+      assert.ok(extrema.y + extrema.height <= label.y);
+      assert.ok(label.y + label.height <= value.y);
+      assert.ok(value.y + value.height < forecast.y);
+      assert.equal(label.x, value.x);
+      for (const element of [labels.nth(index), values.nth(index)]) {
+        const textRight = await element.evaluate((node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return range.getBoundingClientRect().right;
+        });
+        assert.ok(textRight <= rightEdge, "adjacent columns overlap");
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});
