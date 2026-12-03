@@ -5,6 +5,7 @@
 #include <esp_http_server.h>
 #include <esp_system.h>
 #include <esp_wifi.h>
+#include <mdns.h>
 
 #include <algorithm>
 #include <atomic>
@@ -19,6 +20,7 @@ namespace {
 
 constexpr uint32_t kSetupDurationMs = 5 * 60 * 1000UL;
 constexpr uint32_t kSaveRequestMs = 5000;
+constexpr size_t kSetupHostHeaderSize = 32;
 
 enum class SetupState { active, saving, saved, closed };
 
@@ -92,8 +94,8 @@ bool readHeader(httpd_req_t* request, const char* name, char (&value)[Length]) {
 }
 
 esp_err_t showPage(httpd_req_t* request) {
-    char host[24];
-    if (!readHeader(request, "Host", host) || !isSetupOrigin(host, kSetupOrigin)) {
+    char host[kSetupHostHeaderSize];
+    if (!readHeader(request, "Host", host) || !setupHostnameLength(host)) {
         return reply(request, "403 Forbidden", "Forbidden\n");
     }
     httpd_resp_set_hdr(request, "Content-Security-Policy",
@@ -104,8 +106,8 @@ esp_err_t showPage(httpd_req_t* request) {
 }
 
 esp_err_t showNetworks(httpd_req_t* request) {
-    char host[24];
-    if (!readHeader(request, "Host", host) || !isSetupOrigin(host, kSetupOrigin)) {
+    char host[kSetupHostHeaderSize];
+    if (!readHeader(request, "Host", host) || !setupHostnameLength(host)) {
         return reply(request, "403 Forbidden", "Forbidden\n");
     }
     const auto& session = *static_cast<const SetupSession*>(request->user_ctx);
@@ -120,8 +122,8 @@ esp_err_t showNetworks(httpd_req_t* request) {
 
 esp_err_t savePage(httpd_req_t* request) {
     auto& session = *static_cast<SetupSession*>(request->user_ctx);
-    char host[24];
-    char origin[28];
+    char host[kSetupHostHeaderSize];
+    char origin[kSetupHostHeaderSize + sizeof("http://") - 1];
     char media[32];
     if (!readHeader(request, "Host", host) || !readHeader(request, "Origin", origin) ||
         !isSetupOrigin(host, origin)) return reply(request, "403 Forbidden", "Forbidden\n");
@@ -237,6 +239,12 @@ SetupResult runSetupPortal(const DeviceSettings& initial, PresentSetup present, 
         WiFi.mode(WIFI_OFF);
         return SetupResult::closed;
     }
+    bool mdnsStarted = mdns_init() == ESP_OK;
+    if (mdnsStarted && mdns_hostname_set(kSetupMdnsName) != ESP_OK) {
+        mdns_free();
+        mdnsStarted = false;
+    }
+    if (!mdnsStarted) Serial1.println("Setup mDNS unavailable; use the numeric address");
     bool closing = false;
     while (session.state.load() != SetupState::saved) {
         if (cancelled() || millis() - session.opened >= kSetupDurationMs) closing = true;
@@ -248,6 +256,7 @@ SetupResult runSetupPortal(const DeviceSettings& initial, PresentSetup present, 
     }
     const bool saved = session.state.load() == SetupState::saved;
     if (saved) delay(250);
+    if (mdnsStarted) mdns_free();
     // Turn off the radio first so a partial request cannot delay AP shutdown.
     WiFi.mode(WIFI_OFF);
     if (httpd_stop(server) != ESP_OK) {

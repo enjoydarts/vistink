@@ -7,6 +7,8 @@ namespace vistink {
 
 constexpr char kSetupHost[] = "192.168.4.1";
 constexpr char kSetupOrigin[] = "http://192.168.4.1";
+constexpr char kSetupMdnsName[] = "vistink";
+constexpr char kSetupMdnsOrigin[] = "http://vistink.local";
 constexpr size_t kSetupPassphraseDigits = 8;
 
 template <typename Random>

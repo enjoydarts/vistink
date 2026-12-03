@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ArduinoJson.h>
+#include <cstring>
 
 #include "device_settings.h"
 #include "setup_portal.h"
@@ -9,9 +10,33 @@ namespace vistink {
 
 constexpr size_t kMaxSetupBody = 8192;
 
+inline size_t setupHostnameLength(const char* host) {
+    const size_t length = std::strcspn(host, ":");
+    if (host[length] && std::strcmp(host + length, ":80") != 0) return 0;
+    if (length == sizeof(kSetupHost) - 1 && std::strncmp(host, kSetupHost, length) == 0) return length;
+
+    constexpr size_t nameLength = sizeof(kSetupMdnsName) - 1;
+    constexpr char domain[] = ".local";
+    if (length < nameLength + sizeof(domain) - 1 ||
+        std::strncmp(host, kSetupMdnsName, nameLength) != 0) return 0;
+    const char* suffix = host + nameLength;
+    if (*suffix == '-') {
+        // ESP-IDF uses decimal suffixes beginning with -2 when a name collides.
+        const char* digits = ++suffix;
+        const size_t digitCount = std::strspn(digits, "0123456789");
+        if (!digitCount || digitCount > 10 || *digits == '0' || (digitCount == 1 && *digits == '1')) return 0;
+        suffix += digitCount;
+    }
+    return static_cast<size_t>(host + length - suffix) == sizeof(domain) - 1 &&
+           std::strncmp(suffix, domain, sizeof(domain) - 1) == 0 ? length : 0;
+}
+
 inline bool isSetupOrigin(const char* host, const char* origin) {
-    return (std::strcmp(host, kSetupHost) == 0 || std::strcmp(host, "192.168.4.1:80") == 0) &&
-           std::strcmp(origin, kSetupOrigin) == 0;
+    constexpr char scheme[] = "http://";
+    constexpr size_t schemeLength = sizeof(scheme) - 1;
+    const size_t length = setupHostnameLength(host);
+    return length && std::strncmp(origin, scheme, schemeLength) == 0 &&
+           std::strlen(origin + schemeLength) == length && std::strncmp(host, origin + schemeLength, length) == 0;
 }
 
 inline bool appendSetupNetwork(JsonArray choices, const char* ssid, size_t length) {

@@ -78,4 +78,18 @@ int main() {
     assert(!isSetupOrigin("example.invalid", "http://192.168.4.1"));
     assert(!isSetupOrigin("192.168.4.1", "https://example.invalid"));
     assert(!isSetupOrigin("192.168.4.1", ""));
+
+    assert(isSetupOrigin("vistink.local", "http://vistink.local"));
+    assert(isSetupOrigin("vistink.local:80", "http://vistink.local"));
+    assert(isSetupOrigin("vistink-2.local", "http://vistink-2.local"));
+    assert(isSetupOrigin("vistink-12.local:80", "http://vistink-12.local"));
+    assert(!isSetupOrigin("vistink.local", "http://192.168.4.1"));
+    assert(!isSetupOrigin("192.168.4.1", "http://vistink.local"));
+    assert(!isSetupOrigin("vistink-2.local", "http://vistink.local"));
+    assert(!isSetupOrigin("vistink.local", "http://vistink.local/"));
+    assert(!isSetupOrigin("vistink.local:81", "http://vistink.local"));
+    assert(!isSetupOrigin("vistink.local.example", "http://vistink.local.example"));
+    assert(!isSetupOrigin("vistink-1.local", "http://vistink-1.local"));
+    assert(!isSetupOrigin("vistink-02.local", "http://vistink-02.local"));
+    assert(!isSetupOrigin("vistink-extra.local", "http://vistink-extra.local"));
 }

@@ -365,8 +365,9 @@ void drawSetupPrompt(PanelScreen& screen, const SetupPrompt& prompt) {
     line("2. Enter this temporary password", 228, 2);
     line(prompt.password, 256, 4);
     line("3. Open this address in your browser", 319, 2);
-    line(vistink::kSetupOrigin, 347, 4);
-    line("Available for 5 minutes", 423, 2);
+    line(vistink::kSetupMdnsOrigin, 347, 4);
+    line(vistink::kSetupOrigin, 398, 2);
+    line("Available for 5 minutes", 439, 2);
 }
 
 void drawOtaPrompt(PanelScreen& screen) {
