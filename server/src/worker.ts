@@ -62,6 +62,7 @@ export default {
     const home =
       mode === "live" ? env.VISTINK_HOME?.getByName("home") : undefined;
     const locationLimit = env.VISTINK_LOCATION_LIMIT;
+    const openMeteoEnabled = env.VISTINK_OPEN_METEO === "noncommercial";
     const reverseGeocodingEnabled =
       env.VISTINK_REVERSE_GEOCODER === "heartrails";
     const studio =
@@ -81,6 +82,7 @@ export default {
         home && studio && locationLimit
           ? {
               ...studio,
+              openMeteoEnabled,
               reverseGeocodingEnabled,
               allowed: async () =>
                 (await locationLimit.limit({ key: "studio" })).success,
@@ -106,7 +108,7 @@ export default {
             reverseGeocode: reverseGeocodingEnabled
               ? (location) => getMunicipality(location, fetchWithinDeadline)
               : undefined,
-            openMeteoEnabled: env.VISTINK_OPEN_METEO === "noncommercial",
+            openMeteoEnabled,
             cycrio:
               env.VISTINK_CYCRIO_TOKEN && env.VISTINK_CYCRIO_ORIGIN
                 ? {

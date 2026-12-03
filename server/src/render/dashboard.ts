@@ -63,7 +63,6 @@ h1 { font-size: 25px; white-space: nowrap; }
 .fx-rate { font-size: 16px; line-height: 22px; }
 .fx-rate strong { font-size: 28px; line-height: 32px; }
 .fx-meta { margin-top: 2px; font-size: 14px; line-height: 18px; }
-.weather-source { position: absolute; right: 0; top: 0; font-size: 8px; }
 .forecast { top: 190px; height: 107px; border-top: 1px solid; border-bottom: 2px solid; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); padding: 13px 0 14px; }
 .day { text-align: center; display: grid; grid-template-rows: 16px 42px 23px; place-items: center; }
 .day + .day { border-left: 1px solid; }
@@ -71,7 +70,7 @@ h1 { font-size: 25px; white-space: nowrap; }
 .day svg { width: 43px; height: 42px; }
 .day p { font-size: 17px; font-weight: 700; white-space: nowrap; }
 .subscriptions { top: 297px; height: 153px; }
-.sub-heading { position: absolute; top: 6px; width: 100%; display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; }
+.sub-heading { position: absolute; top: 6px; width: 100%; }
 h2 { font-size: 17px; }
 .sub-status { margin-left: 12px; }
 .renewals { position: absolute; inset: 32px 0 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
@@ -244,9 +243,9 @@ ${weatherIcon(weather?.icon ?? "unknown")}
 <p class="fx-meta">${fxDate ? `<time datetime="${escape(fxDate)}">日次基準値 ${escape(fxDate.slice(5).replace("-", "/"))}</time>` : ""}
 ${fxStatus ? `<strong>${fxStatus}</strong>` : fxDate ? "" : "日次基準値"}</p>
 </div></div></section>
-<section class="forecast" aria-label="翌日から7日間の予報">${weather?.source === "Open-Meteo" ? '<small class="weather-source">天気 Open-Meteo</small>' : ""}${forecast}</section>
+<section class="forecast" aria-label="翌日から7日間の予報">${forecast}</section>
 <section class="subscriptions" aria-label="サブスクリプション更新予定">
-<div class="sub-heading"><h2>サブスクリプション更新予定<span class="sub-status">${renewalStatus}</span></h2><span>Cycrio</span></div>
+<div class="sub-heading"><h2>サブスクリプション更新予定<span class="sub-status">${renewalStatus}</span></h2></div>
 <div class="renewals">${sorted
     .slice(0, 5)
     .map((item) => renewalCell(item, today, urgentThrough))

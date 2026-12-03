@@ -65,6 +65,7 @@ test("the protected Studio shows the exact six colors and submits a same-origin 
   const origin = "http://127.0.0.1:" + address.port;
   services.studio = {
     origin,
+    openMeteoEnabled: true,
     reverseGeocodingEnabled: true,
     verify: async (token) => token === "fixture-access",
     allowed: async () => true,
@@ -111,6 +112,29 @@ test("the protected Studio shows the exact six colors and submits a same-origin 
           (link, bottom) => link.getBoundingClientRect().top >= bottom,
           imageBottom,
         ),
+      );
+      const weatherSource = page.getByRole("link", {
+        name: "Open-Meteo",
+        exact: true,
+      });
+      assert.equal(await weatherSource.count(), 1);
+      assert.equal(
+        await weatherSource.getAttribute("href"),
+        "https://open-meteo.com/",
+      );
+      assert.ok(
+        await weatherSource.evaluate(
+          (link, bottom) =>
+            link.getBoundingClientRect().top >= bottom &&
+            parseFloat(getComputedStyle(link).fontSize) >= 16,
+          imageBottom,
+        ),
+      );
+      assert.equal(
+        await page
+          .getByRole("link", { name: "CC BY 4.0" })
+          .getAttribute("href"),
+        "https://creativecommons.org/licenses/by/4.0/",
       );
       assert.equal(
         await page.evaluate(() => document.documentElement.scrollWidth),

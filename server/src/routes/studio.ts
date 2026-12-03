@@ -10,6 +10,7 @@ import type { FrameServices } from "./frame.ts";
 
 export interface StudioServices {
   origin: string;
+  openMeteoEnabled?: boolean;
   reverseGeocodingEnabled?: boolean;
   verify(assertion: string): Promise<boolean>;
   allowed(): Promise<boolean>;
@@ -201,6 +202,18 @@ function previewPage(
                     aria-label="最新生成フレーム"
                     data-packed="${Buffer.from(payload).toString("base64")}"
                   ></canvas>
+                  ${
+                    context.var.studio.openMeteoEnabled
+                      ? html`<p>
+                          天気データの出典
+                          <a href="https://open-meteo.com/">Open-Meteo</a>
+                          （表示用に加工・<a
+                            href="https://creativecommons.org/licenses/by/4.0/"
+                            >CC BY 4.0</a
+                          >）
+                        </p>`
+                      : ""
+                  }
                   ${
                     context.var.studio.reverseGeocodingEnabled
                       ? html`<p>

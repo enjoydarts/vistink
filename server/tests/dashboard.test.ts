@@ -26,6 +26,22 @@ test("keeps missing values and escapes untrusted display strings", () => {
   assert.doesNotMatch(html, /<img/);
 });
 
+test("renders weather and renewals without provider labels in the device image", () => {
+  assert.ok("items" in demo.weather);
+  const html = dashboardHtml({
+    ...demo,
+    weather: {
+      ...demo.weather,
+      items: { ...demo.weather.items, source: "Open-Meteo" },
+    },
+  });
+  assert.equal(html.includes("天気 Open-Meteo"), false);
+  assert.equal(html.includes(">Cycrio<"), false);
+  assert.match(html, /降水確率（現在の時間帯）/);
+  assert.match(html, /サブスクリプション更新予定/);
+  assert.match(html, /\$5\.00/);
+});
+
 test("distinguishes empty, stale, unavailable and unconfigured data", () => {
   assert.match(
     dashboardHtml({ ...demo, renewals: { status: "ready", items: [] } }),
