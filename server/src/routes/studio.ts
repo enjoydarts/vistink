@@ -197,9 +197,24 @@ function layout(
         .frame-wait img {
           display: block;
           height: auto;
-          padding: 0.5rem;
-          border-radius: 0.3rem;
-          background: #fefefe;
+        }
+        @media (prefers-color-scheme: dark) {
+          .studio-logo {
+            /* The 240px artwork has a gap at x=80 between the mark and type. */
+            --wordmark-start: calc(100% / 3);
+            position: relative;
+          }
+          .studio-logo img {
+            clip-path: inset(0 calc(100% - var(--wordmark-start)) 0 0);
+          }
+          .studio-logo::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            background: url("${brandPath.logo}") 0 0 / 100% 100% no-repeat;
+            clip-path: inset(0 0 0 var(--wordmark-start));
+            filter: invert(1);
+          }
         }
         .frame-wait {
           display: flex;
@@ -280,12 +295,14 @@ function layout(
       <main>
         <header>
           <h1 class="studio-brand">
-            <img
-              src="${brandPath.logo}"
-              alt="Vistink"
-              width="120"
-              height="32"
-            />
+            <span class="studio-logo">
+              <img
+                src="${brandPath.logo}"
+                alt="Vistink"
+                width="120"
+                height="32"
+              />
+            </span>
             <span>Studio</span>
           </h1>
         </header>

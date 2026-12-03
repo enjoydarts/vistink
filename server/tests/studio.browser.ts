@@ -102,6 +102,8 @@ test("the protected Studio shows the exact six colors and submits a same-origin 
             width: parseFloat(style.width),
             height: parseFloat(style.height),
             background: style.backgroundColor,
+            wordmarkFilter: getComputedStyle(image.parentElement!, "::after")
+              .filter,
             scheme: getComputedStyle(document.documentElement).colorScheme,
           };
         });
@@ -109,7 +111,8 @@ test("the protected Studio shows the exact six colors and submits a same-origin 
           sourceWidth: 240,
           width: 120,
           height: 31.5,
-          background: "rgb(254, 254, 254)",
+          background: "rgba(0, 0, 0, 0)",
+          wordmarkFilter: colorScheme === "dark" ? "invert(1)" : "none",
           scheme: colorScheme,
         });
         assert.equal(
