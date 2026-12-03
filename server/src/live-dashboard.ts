@@ -29,6 +29,8 @@ export interface LiveSources {
   fetcher?: FetchJson;
 }
 
+const locationLabelLifetimeMs = 24 * 60 * 60_000;
+
 function mapSection<T, U>(
   section: Section<T>,
   project: (value: T) => U,
@@ -109,10 +111,15 @@ export async function liveDashboard(
           (items) => items.filter((item) => item.date >= jstDate(now)),
         )
       : { status: "unconfigured" as const };
+  const location = current.location;
+  const locationLabel =
+    location && timestamp - location.observedAt < locationLabelLifetimeMs
+      ? location.label
+      : null;
 
   return {
     renderedAt: now.toISOString(),
-    location: current.location ? (current.location.label ?? "滞在先") : null,
+    location: location ? (locationLabel ?? "滞在先") : null,
     weather:
       current.location && services.openMeteoEnabled
         ? mapSection(

@@ -121,6 +121,33 @@ test("live weather never publishes the old forecast after an intervening move", 
   assert.deepEqual(display.weather, { status: "unavailable" });
 });
 
+test("a day-old location uses the last-stay label while retaining the forecast location", async () => {
+  const { state, services } = memory();
+  const update = { latitude: 35, longitude: 140, label: "登録した地点" };
+  renewLocation(state, { ...update, observedAt: start });
+  services.openMeteoEnabled = true;
+  let weatherRequests = 0;
+  services.fetcher = async (url) => {
+    if (url.hostname === "api.frankfurter.dev") return Response.json(quote);
+    assert.equal(url.searchParams.get("latitude"), "35");
+    assert.equal(url.searchParams.get("longitude"), "140");
+    weatherRequests++;
+    return new Response(null, { status: 503 });
+  };
+  const at = (millis: number) =>
+    liveDashboard(services, telemetry, new Date(millis));
+  const staleAt = start + 24 * 60 * 60_000;
+  assert.equal((await at(staleAt - 1)).location, "登録した地点");
+  const stale = await at(staleAt);
+  assert.equal(stale.location, "滞在先");
+  assert.doesNotMatch(dashboardHtml(stale), /登録した地点/);
+  assert.equal(state.location?.observedAt, start);
+  assert.equal((await at(staleAt + 5 * 60_000)).location, "滞在先");
+  assert.equal(weatherRequests, 2);
+  renewLocation(state, { ...update, observedAt: staleAt + 5 * 60_000 });
+  assert.equal((await at(staleAt + 5 * 60_000)).location, "登録した地点");
+});
+
 test("Cycrio's decimal amount reaches the rendered view and a revoked token clears cached payments", async () => {
   const { services, state } = memory();
   services.cycrio = {
