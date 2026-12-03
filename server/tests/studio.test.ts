@@ -11,7 +11,7 @@ const token = "a".repeat(43);
 const preview = "/v1/devices/" + device + "/preview";
 const now = new Date("2026-12-02T23:00:00+09:00");
 
-async function harness() {
+async function harness(observedAt: number | null = null) {
   const pixels = new Uint8Array(384_000);
   pixels.set([0, 1, 2, 3, 4, 5, 1, 0]);
   const bytes = encodeFrame(pixels).buffer;
@@ -23,6 +23,7 @@ async function harness() {
   const changes: LocationUpdate[] = [];
   const refreshes: string[] = [];
   let reads = 0;
+  let locationReads = 0;
   let renders = 0;
   const services: FrameServices = {
     deviceTokens: JSON.stringify({ [device]: await sha256(token) }),
@@ -42,6 +43,10 @@ async function harness() {
       origin,
       verify: async (assertion) => assertion === "verified",
       allowed: async () => true,
+      locationObservedAt: async () => {
+        locationReads++;
+        return observedAt;
+      },
       updateLocation: async (update) => {
         changes.push(update);
       },
@@ -59,6 +64,7 @@ async function harness() {
     changes,
     refreshes,
     reads: () => reads,
+    locationReads: () => locationReads,
     renders: () => renders,
   };
 }
@@ -97,6 +103,7 @@ test("restricts the preview to the Studio origin and admin identity before readi
     404,
   );
   assert.equal(h.reads(), 0);
+  assert.equal(h.locationReads(), 0);
   const response = await h.request(origin + preview, { headers: access });
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type") ?? "", /text\/html/);
@@ -108,9 +115,38 @@ test("restricts the preview to the Studio origin and admin identity before readi
     response.headers.get("content-security-policy") ?? "",
     /frame-ancestors 'none'/,
   );
-  assert.match(await response.text(), /最新生成フレーム/);
+  const html = await response.text();
+  assert.match(html, /最新生成フレーム/);
+  assert.match(html, /最終位置更新\s+未登録/);
   assert.equal(h.reads(), 1);
+  assert.equal(h.locationReads(), 1);
   assert.equal(h.renders(), 0);
+});
+
+test("shows the saved location time in JST even without a generated frame", async () => {
+  const h = await harness(now.getTime());
+  h.services.read = async () => null;
+  const response = await h.request(origin + preview, { headers: access });
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(
+    html,
+    /最終位置更新\s+<time datetime="2026-12-02T14:00:00\.000Z"\s*>\s*2026\/12\/02 23:00:00（JST）\s*<\/time\s*>/,
+  );
+  assert.doesNotMatch(html, /<canvas/);
+  assert.equal(h.renders(), 0);
+});
+
+test("keeps the frame preview available during a location read failure", async () => {
+  const h = await harness();
+  h.services.studio!.locationObservedAt = async () => {
+    throw new Error("Storage unavailable");
+  };
+  const response = await h.request(origin + preview, { headers: access });
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /最終位置更新\s+取得不可/);
+  assert.match(html, /<canvas/);
 });
 
 test("does not emit a preview for an absent or corrupt frame", async () => {

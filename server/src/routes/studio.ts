@@ -12,6 +12,7 @@ export interface StudioServices {
   origin: string;
   verify(assertion: string): Promise<boolean>;
   allowed(): Promise<boolean>;
+  locationObservedAt(): Promise<number | null>;
   updateLocation(update: LocationUpdate): Promise<void>;
   requestRefresh(id: string): Promise<void>;
 }
@@ -21,6 +22,16 @@ type StudioEnv = {
   Variables: { studio: StudioServices };
 };
 type StudioContext = Context<StudioEnv>;
+const locationClock = new Intl.DateTimeFormat("ja-JP", {
+  timeZone: "Asia/Tokyo",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
 export const studioApp = new Hono<StudioEnv>();
 studioApp.onError((_error, context) =>
   context.json({ error: "unavailable" }, 503),
@@ -158,10 +169,12 @@ function previewPage(
   context: StudioContext,
   id: string,
   payload: Uint8Array | null,
+  observedAt: number | null | undefined,
 ) {
   const nonce = studioResponse(context);
   const path = previewPath(id);
   const saved = context.req.query("saved");
+  const locationDate = observedAt == null ? null : new Date(observedAt);
   const message =
     saved === "location"
       ? "地点を保存しました。"
@@ -216,6 +229,18 @@ function previewPage(
         </section>
         <section aria-labelledby="location-heading">
           <h2 id="location-heading">滞在先の変更</h2>
+          <p>
+            最終位置更新
+            ${
+              locationDate
+                ? html`<time datetime="${locationDate.toISOString()}"
+                    >${locationClock.format(locationDate)}（JST）</time
+                  >`
+                : observedAt === null
+                  ? "未登録"
+                  : "取得不可"
+            }
+          </p>
           <form method="post" action="${path}/location">
             <div class="coordinates">
               <label
@@ -287,10 +312,14 @@ studioApp.use("/v1/devices/:id/preview/*", async (context, next) => {
 
 studioApp.get("/v1/devices/:id/preview", async (context) => {
   const id = context.req.param("id");
-  const frame = await context.env.read(id);
-  if (!frame) return previewPage(context, id, null);
-  const payload = await verifiedFramePayload(frame.bytes, frame.frameSha256);
-  return previewPage(context, id, payload);
+  const [frame, observedAt] = await Promise.all([
+    context.env.read(id),
+    context.var.studio.locationObservedAt().catch(() => undefined),
+  ]);
+  const payload = frame
+    ? await verifiedFramePayload(frame.bytes, frame.frameSha256)
+    : null;
+  return previewPage(context, id, payload, observedAt);
 });
 
 studioApp.post("/v1/devices/:id/preview/location", async (context) => {

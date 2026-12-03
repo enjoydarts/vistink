@@ -77,6 +77,7 @@ export default {
               ...studio,
               allowed: async () =>
                 (await locationLimit.limit({ key: "studio" })).success,
+              locationObservedAt: () => home.locationObservedAt(),
               updateLocation: (update) => home.setManualLocation(update),
               requestRefresh: (id) => home.requestFrameRefresh(id),
             }

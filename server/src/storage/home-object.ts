@@ -31,6 +31,10 @@ export class HomeObject extends DurableObject<VistinkWorkerEnv> {
     );
   }
 
+  locationObservedAt(): number | null {
+    return this.load().location?.observedAt ?? null;
+  }
+
   updateLocation(update: LocationUpdate) {
     const home = this.load();
     const result = renewLocation(home, update);

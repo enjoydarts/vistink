@@ -67,6 +67,7 @@ test("the protected Studio shows the exact six colors and submits a same-origin 
     origin,
     verify: async (token) => token === "fixture-access",
     allowed: async () => true,
+    locationObservedAt: async () => location?.observedAt ?? null,
     updateLocation: async (update) => {
       location = update;
     },
@@ -99,8 +100,15 @@ test("the protected Studio shows the exact six colors and submits a same-origin 
         await page.getByRole("status").textContent({ timeout: 5000 }),
         "地点を保存しました。",
       );
-      assert.equal(location?.latitude, 35.123);
-      assert.equal(location?.longitude, 140.234);
+      assert.ok(location);
+      assert.equal(location.latitude, 35.123);
+      assert.equal(location.longitude, 140.234);
+      assert.equal(
+        await page
+          .locator("#location-heading + p time")
+          .getAttribute("datetime"),
+        new Date(location.observedAt).toISOString(),
+      );
     } finally {
       await browser.close();
     }
