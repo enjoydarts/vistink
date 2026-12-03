@@ -25,6 +25,27 @@ export function encodeFrame(pixels: Uint8Array): Uint8Array<ArrayBuffer> {
   return output;
 }
 
+export function framePayload(
+  bytes: ArrayBuffer,
+): Uint8Array<ArrayBuffer> | null {
+  if (bytes.byteLength !== frameLength) return null;
+  const header = new DataView(bytes, 0, headerLength);
+  if (
+    header.getUint32(0) !== 0x45504436 ||
+    header.getUint8(4) !== 1 ||
+    header.getUint8(5) !== 0 ||
+    header.getUint16(6, true) !== width ||
+    header.getUint16(8, true) !== height ||
+    header.getUint32(10, true) !== payloadLength ||
+    header.getUint16(14, true) !== 0
+  )
+    return null;
+  const payload = new Uint8Array(bytes, headerLength);
+  return payload.some((byte) => byte >> 4 > 5 || (byte & 0xf) > 5)
+    ? null
+    : payload;
+}
+
 export async function sha256(input: string | BufferSource): Promise<string> {
   const bytes =
     typeof input === "string" ? new TextEncoder().encode(input) : input;

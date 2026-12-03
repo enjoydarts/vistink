@@ -1,4 +1,5 @@
 import { fixtureDashboard } from "../fixtures/frame.ts";
+import { studioAuth } from "./auth/studio.ts";
 import { readBounded } from "./body.ts";
 import { liveDashboard } from "./live-dashboard.ts";
 import type { FirmwareAssets } from "./ota.ts";
@@ -54,12 +55,31 @@ export default {
     const home =
       mode === "live" ? env.VISTINK_HOME?.getByName("home") : undefined;
     const locationLimit = env.VISTINK_LOCATION_LIMIT;
+    const studio =
+      home &&
+      studioAuth(
+        env.VISTINK_STUDIO_ORIGIN ?? "",
+        env.VISTINK_ACCESS_ISSUER ?? "",
+        env.VISTINK_ACCESS_AUDIENCE ?? "",
+      );
     return frameApp.fetch(request, {
       deviceTokens:
         mode === "fixture" || home
           ? env.VISTINK_DEVICE_TOKEN_SHA256S
           : undefined,
       firmware: env.VISTINK_FIRMWARE,
+      studio:
+        home && studio && locationLimit
+          ? {
+              ...studio,
+              allowed: async () =>
+                (await locationLimit.limit({ key: "studio" })).success,
+              updateLocation: (update) => home.setManualLocation(update),
+              requestRefresh: (id) => home.requestFrameRefresh(id),
+            }
+          : undefined,
+      frameRefreshGeneration:
+        home && studio ? (id) => home.frameRefreshGeneration(id) : undefined,
       now: () => new Date(),
       allowed: async (id) =>
         (await env.VISTINK_FRAME_LIMIT.limit({ key: id })).success,

@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { test } from "node:test";
+import { fixtureDashboard } from "../fixtures/frame.ts";
+import { encodeFrame, sha256 } from "../src/frame.ts";
+import type { LocationUpdate } from "../src/location.ts";
+import { openChromium } from "../src/render/local-chromium.ts";
+import { palette } from "../src/render/palette.ts";
+import { frameApp, type FrameServices } from "../src/routes/frame.ts";
+
+test("the protected Studio shows the exact six colors and submits a same-origin location form", async () => {
+  const pixels = new Uint8Array(384_000);
+  pixels.set([0, 1, 2, 3, 4, 5]);
+  const frame = encodeFrame(pixels).buffer;
+  const digest = await sha256(frame);
+  const device = "x".repeat(64);
+  let location: LocationUpdate | undefined;
+  const services: FrameServices = {
+    deviceTokens: JSON.stringify({ [device]: "0".repeat(64) }),
+    now: () => new Date("2026-12-02T11:00:00Z"),
+    buildDashboard: async (telemetry, now) => fixtureDashboard(telemetry, now),
+    allowed: async () => true,
+    read: async () => ({
+      bytes: frame,
+      frameSha256: digest,
+      semanticSha256: digest,
+    }),
+    write: async () => {},
+    render: async () => {
+      throw new Error("Preview should use the saved frame");
+    },
+  };
+  const server = createServer(async (incoming, outgoing) => {
+    try {
+      const chunks: Buffer[] = [];
+      for await (const chunk of incoming) chunks.push(chunk as Buffer);
+      const headers = new Headers(
+        Object.entries(incoming.headers).flatMap<[string, string]>(
+          ([name, value]) =>
+            value === undefined
+              ? []
+              : [[name, Array.isArray(value) ? value.join(", ") : value]],
+        ),
+      );
+      headers.set("cf-access-jwt-assertion", "fixture-access");
+      const body = Buffer.concat(chunks);
+      const request = new Request(new URL(incoming.url ?? "/", origin), {
+        headers,
+        method: incoming.method,
+        body: body.byteLength ? body : undefined,
+      });
+      const result = await frameApp.fetch(request, services);
+      outgoing.writeHead(result.status, Object.fromEntries(result.headers));
+      outgoing.end(await result.text());
+    } catch {
+      outgoing.writeHead(500).end();
+    }
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const origin = "http://127.0.0.1:" + address.port;
+  services.studio = {
+    origin,
+    verify: async (token) => token === "fixture-access",
+    allowed: async () => true,
+    updateLocation: async (update) => {
+      location = update;
+    },
+    requestRefresh: async () => {},
+  };
+  try {
+    const browser = await openChromium();
+    try {
+      const page = await browser.newPage({
+        viewport: { width: 375, height: 812 },
+      });
+      await page.goto(origin + "/v1/devices/" + device + "/preview");
+      const drawn = await page
+        .locator("canvas")
+        .evaluate((canvas: HTMLCanvasElement) =>
+          Array.from(canvas.getContext("2d")!.getImageData(0, 0, 6, 1).data),
+        );
+      assert.deepEqual(
+        drawn,
+        palette.flatMap((rgb) => [...rgb, 255]),
+      );
+      assert.equal(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+        375,
+      );
+      await page.getByLabel("緯度").fill("35.1234");
+      await page.getByLabel("経度").fill("140.2345");
+      await page.getByRole("button", { name: "地点を保存" }).click();
+      assert.equal(
+        await page.getByRole("status").textContent({ timeout: 5000 }),
+        "地点を保存しました。",
+      );
+      assert.equal(location?.latitude, 35.123);
+      assert.equal(location?.longitude, 140.234);
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+});

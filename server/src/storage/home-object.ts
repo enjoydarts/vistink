@@ -38,6 +38,26 @@ export class HomeObject extends DurableObject<VistinkWorkerEnv> {
     return result;
   }
 
+  setManualLocation(update: LocationUpdate) {
+    const home = this.load();
+    renewLocation(home, {
+      ...update,
+      observedAt: Math.max(
+        update.observedAt,
+        (home.location?.observedAt ?? 0) + 1,
+      ),
+    });
+    this.save(home);
+  }
+
+  frameRefreshGeneration(id: string) {
+    return this.ctx.storage.kv.get<string>("frame-generation:" + id) ?? null;
+  }
+
+  requestFrameRefresh(id: string) {
+    this.ctx.storage.kv.put("frame-generation:" + id, crypto.randomUUID());
+  }
+
   reserve(
     now: number,
     enabled: Parameters<typeof reserveSources>[2],

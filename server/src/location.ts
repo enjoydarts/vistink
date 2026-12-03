@@ -22,12 +22,8 @@ export async function readLocation(
 ): Promise<LocationUpdate | null> {
   const body = await readRequestJson(request, 1024);
   if (!isObject(body)) return null;
-  const latitude = nullableNumber(body.latitude, -90, 90);
-  const longitude = nullableNumber(body.longitude, -180, 180);
   const timestamp = body.observed_at;
   if (
-    latitude === null ||
-    longitude === null ||
     typeof timestamp !== "string" ||
     !timestampPattern.test(timestamp) ||
     !calendarDate(timestamp.slice(0, 10))
@@ -36,6 +32,16 @@ export async function readLocation(
   const observedAt = Date.parse(timestamp);
   if (!Number.isFinite(observedAt) || observedAt > now + allowedClockSkew)
     return null;
+  return locationFields(body, observedAt);
+}
+
+export function locationFields(
+  body: Record<string, unknown>,
+  observedAt: number,
+): LocationUpdate | null {
+  const latitude = nullableNumber(body.latitude, -90, 90);
+  const longitude = nullableNumber(body.longitude, -180, 180);
+  if (latitude === null || longitude === null) return null;
   const rawLabel = body.label;
   if (
     rawLabel !== undefined &&

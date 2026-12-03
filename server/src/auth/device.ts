@@ -44,24 +44,10 @@ export async function authorizeDevice(
 ): Promise<401 | 403 | 503 | null> {
   const candidate = await credentialHash(authorization);
   if (!candidate || equalDigest(candidate, locationTokenHash)) return 401;
-  let keys: unknown;
-  try {
-    keys = JSON.parse(deviceTokens ?? "");
-  } catch {
-    return 503;
-  }
-  if (!keys || typeof keys !== "object" || Array.isArray(keys)) return 503;
-  const devices = Object.entries(keys);
-  if (devices.length === 0 || devices.length > 32) return 503;
-
+  const devices = deviceDigests(deviceTokens);
+  if (!devices) return 503;
   let matched: string | undefined;
   for (const [device, digest] of devices) {
-    if (
-      !devicePattern.test(device) ||
-      typeof digest !== "string" ||
-      !hashPattern.test(digest)
-    )
-      return 503;
     if (equalDigest(candidate, digest)) {
       if (matched !== undefined) return 503;
       matched = device;
@@ -69,4 +55,31 @@ export async function authorizeDevice(
   }
   if (matched === undefined) return 401;
   return matched === id ? null : 403;
+}
+
+export function registeredDeviceIds(deviceTokens: string | undefined) {
+  return deviceDigests(deviceTokens)?.map(([device]) => device) ?? [];
+}
+
+function deviceDigests(deviceTokens: string | undefined) {
+  let keys: unknown;
+  try {
+    keys = JSON.parse(deviceTokens ?? "");
+  } catch {
+    return null;
+  }
+  if (!keys || typeof keys !== "object" || Array.isArray(keys)) return null;
+  const devices = Object.entries(keys);
+  if (
+    devices.length === 0 ||
+    devices.length > 32 ||
+    devices.some(
+      ([id, digest]) =>
+        !devicePattern.test(id) ||
+        typeof digest !== "string" ||
+        !hashPattern.test(digest),
+    )
+  )
+    return null;
+  return devices;
 }

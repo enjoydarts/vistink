@@ -17,6 +17,7 @@ import {
 } from "../location.ts";
 import { readTelemetry, type Telemetry } from "../telemetry.ts";
 import { firmwareResponse, otaVersion, type FirmwareAssets } from "../ota.ts";
+import { studioApp, type StudioServices } from "./studio.ts";
 
 export interface StoredFrame {
   semanticSha256: string;
@@ -32,6 +33,8 @@ export interface FrameServices {
   read(id: string): Promise<StoredFrame | null>;
   write(id: string, stored: StoredFrame): Promise<void>;
   render(html: string): Promise<Uint8Array>;
+  studio?: StudioServices;
+  frameRefreshGeneration?(id: string): Promise<string | null>;
   firmware?: FirmwareAssets;
   location?: {
     tokenHash: string;
@@ -144,7 +147,10 @@ frameApp.post("/v1/devices/:id/frame", async (context) => {
     if (!telemetry) return context.json({ error: "invalid_telemetry" }, 422);
 
     const now = service.now();
-    const dashboard = await service.buildDashboard(telemetry, now);
+    const [dashboard, generation] = await Promise.all([
+      service.buildDashboard(telemetry, now),
+      service.frameRefreshGeneration?.(id),
+    ]);
     const canonicalTime = new Date(
       jstDate(now) + "T00:00:00+09:00",
     ).toISOString();
@@ -152,23 +158,24 @@ frameApp.post("/v1/devices/:id/frame", async (context) => {
     // revision covers font and color-conversion changes outside the HTML.
     const semanticSha256 = await sha256(
       "noto-jp-c2f3b4d/raster-v2\n" +
+        (generation ? generation + "\n" : "") +
         dashboardHtml({ ...dashboard, renderedAt: canonicalTime }),
     );
     let frame = await service.read(id);
     if (
-      frame?.semanticSha256 === semanticSha256 &&
-      frame.bytes.byteLength === frameLength &&
-      hashPattern.test(frame.frameSha256)
+      !frame ||
+      frame.semanticSha256 !== semanticSha256 ||
+      frame.bytes.byteLength !== frameLength ||
+      !hashPattern.test(frame.frameSha256)
     ) {
-      if (telemetry.last_frame_sha256 === frame.frameSha256)
-        return context.body(null, 204);
-    } else {
       const bytes = encodeFrame(
         await service.render(dashboardHtml(dashboard)),
       ).buffer;
       frame = { bytes, semanticSha256, frameSha256: await sha256(bytes) };
       await service.write(id, frame);
     }
+    if (telemetry.last_frame_sha256 === frame.frameSha256)
+      return context.body(null, 204);
     return new Response(frame.bytes, {
       headers: {
         "Content-Type": "application/octet-stream",
@@ -181,3 +188,5 @@ frameApp.post("/v1/devices/:id/frame", async (context) => {
     return context.json({ error: "unavailable" }, 503);
   }
 });
+
+frameApp.route("/", studioApp);

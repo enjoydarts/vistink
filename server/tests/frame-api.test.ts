@@ -31,6 +31,8 @@ function harness() {
   let timestamp = "2026-12-02T11:00:00Z";
   let limited = false;
   let failed = false;
+  let generation: string | null = null;
+  let samePixels = false;
   const services: FrameServices = {
     deviceTokens,
     now: () => new Date(timestamp),
@@ -40,11 +42,12 @@ function harness() {
     write: async (id, stored) => {
       cache.set(id, stored);
     },
+    frameRefreshGeneration: async () => generation,
     render: async (html) => {
       if (failed) throw new Error("private data");
       rendered.push(html);
       const ids = new Uint8Array(384_000);
-      ids[0] = rendered.length % 6;
+      ids[0] = samePixels ? 1 : rendered.length % 6;
       return ids;
     },
   };
@@ -78,6 +81,15 @@ function harness() {
     fail: () => {
       failed = true;
     },
+    recover: () => {
+      failed = false;
+    },
+    requestRefresh: () => {
+      generation = crypto.randomUUID();
+    },
+    keepPixels: () => {
+      samePixels = true;
+    },
   };
 }
 
@@ -108,6 +120,28 @@ test("renders once and returns 204 only for the cached, matching frame digest", 
   assert.equal(old.headers.get("x-frame-sha256"), digest);
   assert.equal(h.rendered.length, 1);
   assert.match(h.rendered[0], /2026\/12\/02 20:00/);
+});
+
+test("retries an admin regeneration after a renderer failure and skips equally rendered pixels", async () => {
+  const h = harness();
+  const original = await h.request();
+  const body = JSON.stringify({
+    ...observation,
+    last_frame_sha256: original.headers.get("x-frame-sha256"),
+  });
+  h.requestRefresh();
+  h.fail();
+  assert.equal((await h.request({ body })).status, 503);
+  assert.equal(
+    h.cache.get("alpha")?.frameSha256,
+    original.headers.get("x-frame-sha256"),
+  );
+  h.recover();
+  h.keepPixels();
+  assert.equal((await h.request({ body })).status, 204);
+  assert.equal(h.rendered.length, 2);
+  assert.equal((await h.request({ body })).status, 204);
+  assert.equal(h.rendered.length, 2);
 });
 
 test("repaints for display threshold and JST midnight, and regenerates after cache eviction", async () => {

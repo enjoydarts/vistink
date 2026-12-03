@@ -15,6 +15,9 @@
     "VISTINK_RENDERER_PORT": "8788",
     "VISTINK_OPEN_METEO": "disabled",
     "VISTINK_CYCRIO_ORIGIN": "https://api.cycrio.com",
+    "VISTINK_STUDIO_ORIGIN": "",
+    "VISTINK_ACCESS_ISSUER": "",
+    "VISTINK_ACCESS_AUDIENCE": "",
   },
   "secrets": {
     "required": [
