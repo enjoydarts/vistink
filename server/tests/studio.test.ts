@@ -71,6 +71,69 @@ async function harness(observedAt: number | null = null) {
 
 const access = { "cf-access-jwt-assertion": "verified" };
 
+test("uses the official logo and same-origin metadata on Studio pages", async () => {
+  const h = await harness();
+  const response = await h.request(origin + preview, { headers: access });
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /<img\s+src="\/brand\/logo-240\.png"[^>]+alt="Vistink"/);
+  assert.match(html, /rel="icon"[^>]+href="\/favicon\.ico"/);
+  assert.match(
+    html,
+    /rel="apple-touch-icon"[^>]+href="\/brand\/apple-touch-icon\.png"/,
+  );
+  assert.match(
+    html,
+    /rel="manifest"[^>]+href="\/manifest\.webmanifest"[^>]+crossorigin="use-credentials"/,
+  );
+  assert.match(
+    html,
+    /property="og:image"\s+content="https:\/\/studio\.example\.invalid\/brand\/og-image-1200x630\.png"/,
+  );
+  assert.match(
+    response.headers.get("content-security-policy") ?? "",
+    /img-src 'self'; manifest-src 'self'/,
+  );
+});
+
+test("brands the Studio setup, About and browser errors while preserving authorization and JSON errors", async () => {
+  const h = await harness();
+  h.services.deviceTokens = undefined;
+  const setup = await h.request(origin + "/", { headers: access });
+  assert.equal(setup.status, 200);
+  assert.match(await setup.text(), /初期セットアップ/);
+
+  const aboutPath = origin + "/about";
+  assert.equal((await h.request(aboutPath)).status, 401);
+  const about = await h.request(aboutPath, { headers: access });
+  assert.equal(about.status, 200);
+  assert.match(await about.text(), /Your world, at a glance\./);
+  const denied = await h.request(aboutPath, {
+    headers: { accept: "text/html" },
+  });
+  assert.equal(denied.status, 401);
+  assert.match(denied.headers.get("content-type") ?? "", /text\/html/);
+  assert.match(await denied.text(), /\/brand\/logo-240\.png/);
+  const missing = await h.request(origin + "/missing", {
+    headers: { ...access, accept: "text/html" },
+  });
+  assert.equal(missing.status, 404);
+  assert.match(await missing.text(), /\/brand\/logo-240\.png/);
+  for (const accept of ["application/json", "*/*"]) {
+    const json = await h.request(origin + preview, { headers: { accept } });
+    assert.equal(json.status, 401);
+    assert.deepEqual(await json.json(), { error: "authentication_required" });
+  }
+  for (const method of ["GET", "POST"]) {
+    const unknownApi = await h.request(origin + "/v1/missing", {
+      method,
+      headers: { accept: "text/html" },
+    });
+    assert.equal(unknownApi.status, 404);
+    assert.equal(await unknownApi.text(), "404 Not Found");
+  }
+});
+
 test("restricts the preview to the Studio origin and admin identity before reading data", async () => {
   const h = await harness();
   assert.equal(

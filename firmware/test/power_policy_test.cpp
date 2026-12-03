@@ -1,3 +1,4 @@
+#include "brand_bitmap.h"
 #include "power_policy.h"
 
 #include <cassert>
@@ -8,6 +9,27 @@ using namespace vistink;
 namespace {
 using Action = ButtonAction;
 using Keys = UserButtons;
+
+void generatedBrandFitsTheSixColorPanel() {
+    static_assert(kBrandWidth <= 800 && kBrandHeight <= 480);
+    static_assert(sizeof(kBrandRowOffsets) / sizeof(kBrandRowOffsets[0]) == kBrandHeight + 1);
+    static_assert(kBrandRowOffsets[kBrandHeight] == sizeof(kBrandSpans) / sizeof(kBrandSpans[0]));
+    bool black = false;
+    bool green = false;
+    for (int row = 0; row < kBrandHeight; ++row) {
+        int width = 0;
+        for (uint16_t offset = kBrandRowOffsets[row]; offset < kBrandRowOffsets[row + 1]; ++offset) {
+            const uint16_t span = kBrandSpans[offset];
+            const uint8_t color = span & 7;
+            assert((span >> 3) > 0 && color < 6);
+            width += span >> 3;
+            black |= color == 1;
+            green |= color == 5;
+        }
+        assert(width == kBrandWidth);
+    }
+    assert(black && green);
+}
 
 void greenShortPressRefreshesOnce() {
     UserButtons buttons;
@@ -131,6 +153,13 @@ void overlappingGreenAndCenterDoesNotArmOta() {
 }  // namespace
 
 int main() {
+    generatedBrandFitsTheSixColorPanel();
+    assert(shouldScheduleBootBrand(true, true, false, false));
+    assert(!shouldScheduleBootBrand(false, true, false, false));
+    assert(!shouldScheduleBootBrand(true, false, false, false));
+    assert(!shouldScheduleBootBrand(true, true, true, false));
+    assert(!shouldScheduleBootBrand(true, true, false, true));
+
     const auto normal = estimateBattery(3780);
     assert(normal.percent == 50 && !normal.critical);
     assert(estimateBattery(3650).percent == 20);

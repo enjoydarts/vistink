@@ -13,6 +13,7 @@
 #include <sys/time.h>
 #include <time.h>
 
+#include "brand_bitmap.h"
 #include "device_settings.h"
 #include "firmware_version.h"
 #include "frame_client.h"
@@ -72,6 +73,7 @@ constexpr char kFramePendingKey[] = "frame_pending";
 constexpr char kFrameHashKey[] = "frame_sha256";
 constexpr char kPageStateKey[] = "page_state";
 constexpr char kOtaPromptKey[] = "ota_prompt";
+constexpr char kBootBrandKey[] = "boot_brand";
 constexpr time_t kMinimumUtc = 1704067200;
 constexpr uint32_t kWakeStateTag = 0x56495303;
 
@@ -116,6 +118,8 @@ bool patternAttempted = false;
 bool panelRefreshed = false;
 uint32_t lastPanelRefresh = 0;
 bool operating = false;
+bool bootBrandPending = false;
+uint32_t bootBrandNotBefore = 0;
 uint32_t stayAwakeUntil = 0;
 uint32_t retrySleepAt = 0;
 vistink::UserButtons buttons;
@@ -382,12 +386,47 @@ void drawFramePixels(PanelScreen& screen, const uint8_t* payload, int firstRow) 
     }
 }
 
+constexpr int brandHeight(int width) {
+    return (width * vistink::kBrandHeight + vistink::kBrandWidth / 2) / vistink::kBrandWidth;
+}
+
+void drawBrandLogo(PanelScreen& screen, int left, int top, int width, int firstRow) {
+    const int height = brandHeight(width);
+    for (int y = std::max(top, firstRow); y < std::min(top + height, firstRow + kPanelPageRows); ++y) {
+        const int row = (y - top) * vistink::kBrandHeight / height;
+        int x = 0;
+        for (uint16_t i = vistink::kBrandRowOffsets[row]; i < vistink::kBrandRowOffsets[row + 1]; ++i) {
+            const auto span = vistink::kBrandSpans[i];
+            const int color = span & 7;
+            const int next = x + (span >> 3);
+            const int start = x * width / vistink::kBrandWidth;
+            const int end = next * width / vistink::kBrandWidth;
+            if (color != 0 && end > start) screen.drawFastHLine(left + start, y, end - start, kDisplayColors[color]);
+            x = next;
+        }
+    }
+}
+
+void drawBootPrompt(PanelScreen& screen, int firstRow) {
+    constexpr int width = 640;
+    drawBrandLogo(screen, (screen.width() - width) / 2, (screen.height() - brandHeight(width)) / 2, width, firstRow);
+    const char* instruction = settingsLoad == vistink::SettingsLoad::loaded
+        ? "Hold LEFT + CENTER to set up Wi-Fi"
+        : "Connect USB to register this device";
+    screen.setTextColor(GxEPD_BLACK);
+    screen.setTextSize(2);
+    screen.setTextWrap(false);
+    screen.setCursor((screen.width() - 12 * static_cast<int>(strlen(instruction))) / 2, 380);
+    screen.print(instruction);
+}
+
 struct SetupPrompt {
     const char* ssid;
     const char* password;
 };
 
-void drawSetupPrompt(PanelScreen& screen, const SetupPrompt& prompt) {
+void drawSetupPrompt(PanelScreen& screen, const SetupPrompt& prompt, int firstRow) {
+    drawBrandLogo(screen, 48, 24, 240, firstRow);
     screen.setTextColor(GxEPD_BLACK);
     screen.setTextWrap(false);
     const auto line = [&](const char* text, int y, uint8_t size) {
@@ -395,7 +434,9 @@ void drawSetupPrompt(PanelScreen& screen, const SetupPrompt& prompt) {
         screen.setTextSize(size);
         screen.print(text);
     };
-    line("Vistink Wi-Fi Setup", 49, 4);
+    screen.setCursor(316, 43);
+    screen.setTextSize(4);
+    screen.print("Wi-Fi Setup");
     screen.drawFastHLine(48, 101, 704, GxEPD_BLACK);
     line("1. Join this Wi-Fi network", 133, 2);
     line(prompt.ssid, 161, 4);
@@ -407,7 +448,9 @@ void drawSetupPrompt(PanelScreen& screen, const SetupPrompt& prompt) {
     line("Available for 5 minutes", 439, 2);
 }
 
-void drawOtaPrompt(PanelScreen& screen) {
+void drawOtaPrompt(PanelScreen& screen, int firstRow) {
+    constexpr int width = 288;
+    drawBrandLogo(screen, (screen.width() - width) / 2, 66, width, firstRow);
     const auto centered = [&](const uint8_t* pixels, int width, int height, int y) {
         screen.drawBitmap((screen.width() - width) / 2, y, pixels, width, height, GxEPD_BLACK);
     };
@@ -427,7 +470,7 @@ uint32_t panelCooldownMs() {
     return kPanelMinimumGapMs - std::min({localElapsed, retainedElapsed, kPanelMinimumGapMs});
 }
 
-enum class PanelImage { pattern, dashboard, setup, ota };
+enum class PanelImage { pattern, dashboard, boot, setup, ota };
 
 vistink::ButtonAction sampleButtons();
 
@@ -484,8 +527,9 @@ bool drawPanel(PanelImage image, const uint8_t* payload = nullptr,
         switch (image) {
             case PanelImage::pattern: drawColorPattern(screen, firstRow); break;
             case PanelImage::dashboard: drawFramePixels(screen, payload, firstRow); break;
-            case PanelImage::setup: drawSetupPrompt(screen, *setup); break;
-            case PanelImage::ota: drawOtaPrompt(screen); break;
+            case PanelImage::boot: drawBootPrompt(screen, firstRow); break;
+            case PanelImage::setup: drawSetupPrompt(screen, *setup, firstRow); break;
+            case PanelImage::ota: drawOtaPrompt(screen, firstRow); break;
         }
         firstRow += kPanelPageRows;
     } while (screen.nextPage());
@@ -511,6 +555,7 @@ bool drawPanel(PanelImage image, const uint8_t* payload = nullptr,
     Serial1.printf("Panel update returned in %lu ms\n",
                    static_cast<unsigned long>(lastPanelRefresh - start));
 
+    if (image == PanelImage::boot) return preferences.putBool(kBootBrandKey, true) == 1;
     if (!digest || !page) return true;
     auto drawn = pageState;
     drawn.displayed = page->id;
@@ -796,6 +841,22 @@ void reportMeasurements(const Measurements& sample) {
         Serial1.println("Battery: unavailable");
     }
 }
+
+void serviceBootBrand() {
+    if (!bootBrandPending || static_cast<int32_t>(millis() - bootBrandNotBefore) < 0) return;
+    // Other setup, maintenance and display commands take precedence over the welcome screen.
+    bootBrandPending = false;
+    if (panelRefreshed || operating || inMaintenance() || pageInputPending() || latestBattery.critical ||
+        settingsLoad == vistink::SettingsLoad::unavailable || otaPromptPending()) return;
+
+    Preferences preferences;
+    if (preferences.begin(vistink::kSettingsNamespace, true)) {
+        const bool shown = preferences.getBool(kBootBrandKey, false);
+        preferences.end();
+        if (shown) return;
+    }
+    drawPanel(PanelImage::boot);
+}
 }  // namespace
 
 void setup() {
@@ -841,6 +902,10 @@ void setup() {
         if (settingsLoad == vistink::SettingsLoad::absent) Serial1.println("Device registration required");
         Serial1.println("USB diagnostics. Hold the center button to enter maintenance.");
         Serial1.println("Send p for the color pattern or f to check a frame.");
+        const bool coldStart = wakeCause == ESP_SLEEP_WAKEUP_UNDEFINED && resetReason != ESP_RST_DEEPSLEEP;
+        const bool needsSetup = settingsLoad != vistink::SettingsLoad::unavailable && deviceSettings.wifiCount == 0;
+        bootBrandPending = vistink::shouldScheduleBootBrand(coldStart, needsSetup, interruptedPanel, sample.battery.critical);
+        bootBrandNotBefore = millis() + vistink::kBootBrandGraceMs;
         return;
     }
 
@@ -920,9 +985,12 @@ void loop() {
         if (command == 'u') tryOta();
         if (command == 'c' && (!operating || inMaintenance()) && vistink::provisionDeviceOverUsb()) {
             loadRuntimeSettings();
+            // The installer can complete USB registration before taking control of the display.
+            if (bootBrandPending) bootBrandNotBefore = millis() + vistink::kBootBrandGraceMs;
         }
     }
     servicePageInput();
+    serviceBootBrand();
     if (operating && !inMaintenance() && !pageInputPending() && sleepRetryReady()) {
         sleepUntilNextCheck();
     }

@@ -1,5 +1,10 @@
 # Vistink
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="server/assets/brand/og-image-1200x630.png">
+  <img src="server/assets/brand/logo-480.png" alt="Vistinkのロゴ" width="240">
+</picture>
+
 *Your world, at a glance.*
 
 Seeed Studio reTerminal E1002向けのセルフホスト型ダッシュボードです。日本語で天気、室温・湿度、市場データ、サービスの更新予定を表示します。ホームの日付には西暦と和暦を表示します。日経平均、S&P 500、NASDAQ総合、SOX、VIX、USD/JPYの詳細ページには3暦月の日次終値を表示します。
@@ -20,6 +25,8 @@ EODHD連携を有効にすると、価格を毎時、日次履歴を08:00 JSTに
 | `docs/` | 環境構築、実機試験、署名付きOTA、純正FWへの復旧手順 |
 
 ローカルプレビューとCIには合成データを使います。実データモードは環境ごとに設定します。[市場データ設定](docs/setup.md#市場データ) · [Cycrio](docs/cycrio.md)
+
+ロゴ、ファビコン、端末用素材の使い方は [ブランドガイド](docs/branding.md) を参照してください。
 
 ## プレビュー
 

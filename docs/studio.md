@@ -20,6 +20,8 @@ Studio は登録済みの端末の最新生成フレームを表示し、滞在�
 
 管理画面へログインしてプレビューを開き、未認証のアクセスが拒否されることを確認します。端末 API と有効化した OTA の配布には端末のBearer認証を使います。Worker は Access の署名付き JWT を検証し、公開鍵のローテーションに追随します。プレビューと管理操作には設定した HTTPS オリジンが必要です。[Access の JWT 検証](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/)
 
+独自のWrangler設定を使う場合は、ロゴ・ファビコン用の `Data` モジュール規則をリポジトリの [wrangler.jsonc](../server/wrangler.jsonc) から引き継ぎます。Cloudflare AccessのログインページとGitHubの共有画像の設定は [ブランドガイド](branding.md#studioと外部サービス) を参照してください。
+
 ## 端末を管理する
 
 - 端末を開くと、保存されている 800×480 の最新生成フレームが表示されます。フレームは端末・ページごとに最大24時間保持されます。

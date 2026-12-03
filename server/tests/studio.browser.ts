@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { fixtureDashboard } from "../fixtures/frame.ts";
@@ -9,6 +10,9 @@ import { palette } from "../src/render/palette.ts";
 import { frameApp, type FrameServices } from "../src/routes/frame.ts";
 
 test("the protected Studio shows the exact six colors and submits a same-origin location form", async () => {
+  const logoPng = await readFile(
+    new URL("../assets/brand/logo-240.png", import.meta.url),
+  );
   const pixels = new Uint8Array(384_000);
   pixels.set([0, 1, 2, 3, 4, 5]);
   const frame = encodeFrame(pixels).buffer;
@@ -32,6 +36,10 @@ test("the protected Studio shows the exact six colors and submits a same-origin 
   };
   const server = createServer(async (incoming, outgoing) => {
     try {
+      if (incoming.url === "/brand/logo-240.png") {
+        outgoing.writeHead(200, { "Content-Type": "image/png" }).end(logoPng);
+        return;
+      }
       const chunks: Buffer[] = [];
       for await (const chunk of incoming) chunks.push(chunk as Buffer);
       const headers = new Headers(
@@ -80,8 +88,35 @@ test("the protected Studio shows the exact six colors and submits a same-origin 
     try {
       const page = await browser.newPage({
         viewport: { width: 375, height: 812 },
+        colorScheme: "light",
       });
       await page.goto(origin + "/v1/devices/" + device + "/preview");
+      const logo = page.getByRole("img", { name: "Vistink", exact: true });
+      await logo.evaluate((image: HTMLImageElement) => image.decode());
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme });
+        const brand = await logo.evaluate((image: HTMLImageElement) => {
+          const style = getComputedStyle(image);
+          return {
+            sourceWidth: image.naturalWidth,
+            width: parseFloat(style.width),
+            height: parseFloat(style.height),
+            background: style.backgroundColor,
+            scheme: getComputedStyle(document.documentElement).colorScheme,
+          };
+        });
+        assert.deepEqual(brand, {
+          sourceWidth: 240,
+          width: 120,
+          height: 31.5,
+          background: "rgb(254, 254, 254)",
+          scheme: colorScheme,
+        });
+        assert.equal(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+          375,
+        );
+      }
       const drawn = await page
         .locator("canvas")
         .evaluate((canvas: HTMLCanvasElement) =>

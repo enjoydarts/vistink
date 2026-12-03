@@ -2,6 +2,7 @@ import { fixtureDashboard } from "../fixtures/frame.ts";
 import { fixtureMarketDetail } from "../fixtures/market-detail.ts";
 import { studioAuth } from "./auth/studio.ts";
 import { readBounded } from "./body.ts";
+import { publicBrandResponse } from "./brand-assets.ts";
 import { liveDashboard } from "./live-dashboard.ts";
 import {
   marketCredentialIdentity,
@@ -112,6 +113,8 @@ export default {
   },
 
   fetch(request: Request, env: WorkerEnv) {
+    const brand = publicBrandResponse(request);
+    if (brand) return brand;
     const mode = env.VISTINK_DATA_MODE;
     const deadline = AbortSignal.timeout(15_000);
     const browser = env.VISTINK_BROWSER

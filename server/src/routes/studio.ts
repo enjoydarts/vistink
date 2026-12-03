@@ -1,7 +1,9 @@
 import { Hono, type Context } from "hono";
+import { accepts } from "hono/accepts";
 import { html } from "hono/html";
 import { registeredDeviceIds } from "../auth/device.ts";
 import { readBounded } from "../body.ts";
+import { brandPath, studioTitle, tagline } from "../brand.ts";
 import { verifiedFramePayload } from "../frame.ts";
 import { locationFields, type LocationUpdate } from "../location.ts";
 import { marketIds, marketInstruments, type MarketId } from "../market.ts";
@@ -61,14 +63,12 @@ const locationClock = new Intl.DateTimeFormat("ja-JP", {
   hourCycle: "h23",
 });
 export const studioApp = new Hono<StudioEnv>();
-studioApp.onError((_error, context) =>
-  context.json({ error: "unavailable" }, 503),
-);
+studioApp.onError((_error, context) => studioProblem(context, "unavailable"));
 
 async function studioAccess(context: StudioContext, studio: StudioServices) {
   const assertion = context.req.header("cf-access-jwt-assertion");
   if (!assertion || !(await studio.verify(assertion)))
-    return context.json({ error: "authentication_required" }, 401);
+    return studioProblem(context, "authentication_required");
   if (
     context.req.method === "POST" &&
     context.req.header("origin") !== studio.origin
@@ -76,7 +76,7 @@ async function studioAccess(context: StudioContext, studio: StudioServices) {
     return context.json({ error: "forbidden" }, 403);
   if (!(await studio.allowed())) {
     context.header("Retry-After", "60");
-    return context.json({ error: "rate_limited" }, 429);
+    return studioProblem(context, "rate_limited");
   }
   return null;
 }
@@ -110,26 +110,70 @@ function studioResponse(context: StudioContext) {
       nonce +
       "'; script-src 'nonce-" +
       nonce +
-      "'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+      "'; img-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   );
   context.header("Referrer-Policy", "same-origin");
   return nonce;
 }
 
-function layout(nonce: string, content: ReturnType<typeof html>) {
+function layout(
+  nonce: string,
+  origin: string,
+  content: ReturnType<typeof html>,
+) {
   return html`<!doctype html>
-    <html lang="ja">
+    <html lang="ja" prefix="og: https://ogp.me/ns#">
       <meta charset="utf-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1" />
-      <title>Vistink Studio</title>
+      <title>${studioTitle}</title>
+      <link rel="icon" href="${brandPath.favicon}" />
+      <link
+        rel="apple-touch-icon"
+        sizes="180x180"
+        href="${brandPath.appleTouchIcon}"
+      />
+      <link
+        rel="manifest"
+        href="${brandPath.manifest}"
+        crossorigin="use-credentials"
+      />
+      <meta property="og:title" content="${studioTitle}" />
+      <meta property="og:description" content="${tagline}" />
+      <meta property="og:type" content="website" />
+      <meta property="og:url" content="${origin}/" />
+      <meta property="og:image" content="${origin + brandPath.socialImage}" />
+      <meta property="og:image:width" content="1200" />
+      <meta property="og:image:height" content="630" />
+      <meta property="og:image:alt" content="Vistink" />
       <style nonce="${nonce}">
         :root {
           color-scheme: light;
           font:
             16px/1.6 system-ui,
             sans-serif;
-          color: #181b1c;
-          background: #f3f1eb;
+          --text: #181b1c;
+          --page: #f3f1eb;
+          --surface: #fff;
+          --border: #d9d9ce;
+          --control-border: #797c73;
+          --action: #253c32;
+          --action-text: #fff;
+          --status: #257049;
+          color: var(--text);
+          background: var(--page);
+        }
+        @media (prefers-color-scheme: dark) {
+          :root {
+            color-scheme: dark;
+            --text: #f3f1eb;
+            --page: #181b1c;
+            --surface: #232827;
+            --border: #54605a;
+            --control-border: #8e9b94;
+            --action: #c4e0d0;
+            --action-text: #253c32;
+            --status: #8fbc9f;
+          }
         }
         body {
           margin: 0;
@@ -143,6 +187,25 @@ function layout(nonce: string, content: ReturnType<typeof html>) {
           font-size: clamp(1.6rem, 4vw, 2rem);
           letter-spacing: -0.025em;
         }
+        .studio-brand {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 0.5rem 0.75rem;
+        }
+        .studio-brand img,
+        .frame-wait img {
+          display: block;
+          height: auto;
+          padding: 0.5rem;
+          border-radius: 0.3rem;
+          background: #fefefe;
+        }
+        .frame-wait {
+          display: flex;
+          align-items: center;
+          gap: 0.65rem;
+        }
         h2 {
           font-size: 1.1rem;
           margin-top: 0;
@@ -150,15 +213,15 @@ function layout(nonce: string, content: ReturnType<typeof html>) {
         section {
           padding: 1rem;
           margin: 1rem 0;
-          background: #fff;
-          border: 1px solid #d9d9ce;
+          background: var(--surface);
+          border: 1px solid var(--border);
           border-radius: 0.65rem;
         }
         canvas {
           display: block;
           width: 100%;
           height: auto;
-          border: 1px solid #d9d9ce;
+          border: 1px solid var(--border);
           box-sizing: border-box;
         }
         .coordinates {
@@ -177,7 +240,7 @@ function layout(nonce: string, content: ReturnType<typeof html>) {
         .market-table :is(th, td) {
           padding: 0.25rem 0.65rem 0.25rem 0;
           text-align: left;
-          border-bottom: 1px solid #d9d9ce;
+          border-bottom: 1px solid var(--border);
         }
         label {
           display: block;
@@ -187,7 +250,7 @@ function layout(nonce: string, content: ReturnType<typeof html>) {
         button {
           font: inherit;
           box-sizing: border-box;
-          border: 1px solid #797c73;
+          border: 1px solid var(--control-border);
           border-radius: 0.3rem;
           padding: 0.4rem 0.55rem;
         }
@@ -201,24 +264,82 @@ function layout(nonce: string, content: ReturnType<typeof html>) {
         }
         button {
           margin-top: 0.7rem;
-          background: #253c32;
-          border-color: #253c32;
-          color: white;
+          background: var(--action);
+          border-color: var(--action);
+          color: var(--action-text);
           cursor: pointer;
         }
         a {
-          color: #253c32;
+          color: var(--action);
         }
         [role="status"] {
           padding-left: 0.75rem;
-          border-left: 3px solid #257049;
+          border-left: 3px solid var(--status);
         }
       </style>
       <main>
-        <h1>Vistink Studio</h1>
+        <header>
+          <h1 class="studio-brand">
+            <img
+              src="${brandPath.logo}"
+              alt="Vistink"
+              width="120"
+              height="32"
+            />
+            <span>Studio</span>
+          </h1>
+        </header>
         ${content}
+        <footer><a href="/about">Vistinkについて</a></footer>
       </main>
     </html>`;
+}
+
+const studioProblems = {
+  authentication_required: [
+    401,
+    "管理画面にアクセスするにはログインしてください。",
+  ],
+  invalid_page: [422, "指定されたページを表示できません。"],
+  not_found: [404, "指定されたページが見つかりません。"],
+  rate_limited: [429, "少し待ってから管理画面を開き直してください。"],
+  unavailable: [
+    503,
+    "管理画面を表示できません。時間をおいて再度お試しください。",
+  ],
+} as const;
+
+function studioProblem(
+  context: StudioContext,
+  error: keyof typeof studioProblems,
+) {
+  const [status, message] = studioProblems[error];
+  const studio = studioService(context);
+  context.header("Vary", "Accept");
+  if (
+    studio &&
+    context.req.method === "GET" &&
+    accepts(context, {
+      header: "Accept",
+      supports: ["text/html", "application/json"],
+      default: "application/json",
+    }) === "text/html"
+  ) {
+    return context.html(
+      layout(
+        studioResponse(context),
+        studio.origin,
+        html`<section>
+          <h2>${status}</h2>
+          <p>${message}</p>
+        </section>`,
+      ),
+      status,
+    );
+  }
+  return error === "not_found"
+    ? context.notFound()
+    : context.json({ error }, status);
 }
 
 function marketError(error: MarketFailure | "missing" | "older" | null) {
@@ -453,6 +574,7 @@ function previewPage(
   return context.html(
     layout(
       nonce,
+      context.var.studio.origin,
       html`
         <p><a href="/">端末一覧</a> / ${id}</p>
         ${message ? html`<p role="status">${message}</p>` : ""}
@@ -513,7 +635,10 @@ function previewPage(
                     delete canvas.dataset.packed;
                   </script>
                 `
-              : html`<p>次回のフレーム取得後にプレビューを表示します。</p>`
+              : html`<p class="frame-wait">
+                  <img src="${brandPath.icon}" alt="" width="24" height="24" />
+                  次回のフレーム取得後にプレビューを表示します。
+                </p>`
           }
           <form
             method="post"
@@ -593,11 +718,46 @@ studioApp.get("/", async (context) => {
   return context.html(
     layout(
       nonce,
+      studio.origin,
       ids.length
         ? html`<ul>
             ${ids.map((id) => html`<li><a href="${previewPath(id)}">${id}</a></li>`)}
           </ul>`
-        : html`<p>登録済みの端末がありません。</p>`,
+        : html`<section>
+            <h2>初期セットアップ</h2>
+            <p>登録済みの端末がありません。</p>
+            <p>
+              <a
+                href="https://github.com/enjoydarts/vistink/blob/main/docs/setup.md#e1002をusbで登録する"
+                >E1002をUSBで登録する</a
+              >
+            </p>
+          </section>`,
+    ),
+  );
+});
+
+studioApp.get("/about", async (context) => {
+  const studio = studioService(context);
+  if (!studio) return context.notFound();
+  const rejected = await studioAccess(context, studio);
+  if (rejected) return rejected;
+  return context.html(
+    layout(
+      studioResponse(context),
+      studio.origin,
+      html`
+        <p><a href="/">端末一覧</a></p>
+        <section>
+          <h2>Vistinkについて</h2>
+          <p>${tagline}</p>
+          <p>必要な情報を、いつもそこに。</p>
+          <p>
+            <a href="https://vistink.com/">vistink.com</a>
+            ・ <a href="https://github.com/enjoydarts/vistink">ソースコード</a>
+          </p>
+        </section>
+      `,
     ),
   );
 });
@@ -613,18 +773,18 @@ studioApp.use("/v1/devices/:id/preview/*", async (context, next) => {
         context.req.param("id"),
       )
     )
-      return context.notFound();
+      return studioProblem(context, "not_found");
     context.set("studio", studio);
     await next();
   } catch {
-    return context.json({ error: "unavailable" }, 503);
+    return studioProblem(context, "unavailable");
   }
 });
 
 studioApp.get("/v1/devices/:id/preview", async (context) => {
   const id = context.req.param("id");
   const page = studioPage(context.req.query("page"));
-  if (!page) return context.json({ error: "invalid_page" }, 422);
+  if (!page) return studioProblem(context, "invalid_page");
   const [frame, observedAt, market, config, history, usage] = await Promise.all(
     [
       context.env.read(id, page),
@@ -742,3 +902,9 @@ studioApp.post("/v1/devices/:id/preview/refresh", async (context) => {
     303,
   );
 });
+
+studioApp.get("*", (context) =>
+  studioService(context) && !/^\/v1(?:\/|$)/.test(context.req.path)
+    ? studioProblem(context, "not_found")
+    : context.notFound(),
+);

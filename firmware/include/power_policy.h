@@ -19,10 +19,16 @@ struct BatteryEstimate {
 constexpr uint16_t kDefaultUpdateMinutes = 60;
 constexpr uint16_t kCriticalBatteryMillivolts = 3350;
 constexpr uint16_t kMaintenanceSeconds = 600;
+constexpr uint32_t kBootBrandGraceMs = 8000;
 constexpr BatteryPoint kBatteryCurve[] = {
     {3300, 0}, {3500, 10}, {3650, 20}, {3700, 30},
     {3780, 50}, {3880, 70}, {4020, 90}, {4200, 100},
 };
+
+constexpr bool shouldScheduleBootBrand(bool coldStart, bool needsSetup, bool panelInterrupted,
+                                       bool batteryCritical) {
+    return coldStart && needsSetup && !panelInterrupted && !batteryCritical;
+}
 
 template <size_t Count>
 BatteryEstimate estimateBattery(uint32_t millivolts, const BatteryPoint (&curve)[Count],

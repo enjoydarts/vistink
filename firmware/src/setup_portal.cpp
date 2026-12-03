@@ -12,6 +12,7 @@
 #include <memory>
 #include <new>
 
+#include "brand_web_logo.h"
 #include "setup_page.h"
 #include "setup_request.h"
 
@@ -100,9 +101,20 @@ esp_err_t showPage(httpd_req_t* request) {
     }
     httpd_resp_set_hdr(request, "Content-Security-Policy",
                       "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-                      "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+                      "img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     httpd_resp_set_hdr(request, "Referrer-Policy", "no-referrer");
     return reply(request, "200 OK", kSetupPage, "text/html; charset=utf-8");
+}
+
+esp_err_t showBrandLogo(httpd_req_t* request) {
+    char host[kSetupHostHeaderSize];
+    if (!readHeader(request, "Host", host) || !setupHostnameLength(host)) {
+        return reply(request, "403 Forbidden", "Forbidden\n");
+    }
+    httpd_resp_set_type(request, "image/png");
+    httpd_resp_set_hdr(request, "Cache-Control", "max-age=300");
+    httpd_resp_set_hdr(request, "X-Content-Type-Options", "nosniff");
+    return httpd_resp_send(request, reinterpret_cast<const char*>(kBrandWebLogo), sizeof(kBrandWebLogo));
 }
 
 esp_err_t showNetworks(httpd_req_t* request) {
@@ -186,6 +198,10 @@ httpd_handle_t serveSetup(SetupSession& session) {
     get.uri = "/";
     get.method = HTTP_GET;
     get.handler = showPage;
+    httpd_uri_t logo{};
+    logo.uri = "/brand-logo.png";
+    logo.method = HTTP_GET;
+    logo.handler = showBrandLogo;
     httpd_uri_t networks{};
     networks.uri = "/networks";
     networks.method = HTTP_GET;
@@ -197,6 +213,7 @@ httpd_handle_t serveSetup(SetupSession& session) {
     post.handler = savePage;
     post.user_ctx = &session;
     if (httpd_register_uri_handler(server, &get) != ESP_OK ||
+        httpd_register_uri_handler(server, &logo) != ESP_OK ||
         httpd_register_uri_handler(server, &networks) != ESP_OK ||
         httpd_register_uri_handler(server, &post) != ESP_OK) {
         httpd_stop(server);

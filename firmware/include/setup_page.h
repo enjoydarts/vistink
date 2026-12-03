@@ -12,6 +12,7 @@ constexpr char kSetupPage[] = R"HTML(<!doctype html>
 * { box-sizing: border-box; }
 body { margin: 0 auto; max-width: 38rem; padding: 1.25rem; }
 h1 { margin: 0 0 .25rem; }
+.brand-logo { display: block; margin: 0 0 .65rem; width: min(150px, 100%); height: auto; }
 p { margin: .4rem 0 1rem; }
 fieldset { border: 1px solid #c8ccc4; border-radius: .5rem; padding: 1rem; margin: 0 0 1rem; background: #fff; }
 legend { font-weight: 650; }
@@ -24,7 +25,8 @@ button { cursor: pointer; background: white; color: inherit; }
 #status { min-height: 1.5rem; margin: .75rem 0; }
 </style>
 <main>
-<h1>Vistink 設定</h1>
+<img class="brand-logo" src="/brand-logo.png" alt="Vistink" width="240" height="63">
+<h1>Wi-Fi設定</h1>
 <p>接続するWi-Fiを選び、パスワードを入力してください。</p>
 <form id="settings" method="post" autocomplete="off">
   <fieldset>

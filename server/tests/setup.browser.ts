@@ -10,6 +10,9 @@ test("the firmware setup page selects scanned SSIDs, posts same-origin JSON, and
   );
   const html = /R"HTML\(([\s\S]*)\)HTML"/.exec(source)?.[1];
   assert.ok(html);
+  const logo = await readFile(
+    new URL("../assets/brand/logo-240.png", import.meta.url),
+  );
 
   const address = "http://192.168.4.1";
   const scannedSsid = '合成 <fixture>"';
@@ -29,16 +32,26 @@ test("the firmware setup page selects scanned SSIDs, posts same-origin JSON, and
           contentType: "text/html; charset=utf-8",
           headers: {
             "Content-Security-Policy":
-              "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+              "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
           },
           body: html,
         });
       if (url === address + "/networks") return route.fulfill(scanResponse);
+      if (url === address + "/brand-logo.png")
+        return route.fulfill({ contentType: "image/png", body: logo });
       if (url === address + "/settings")
         return route.fulfill({ status: 200, body: "Saved\n" });
       return route.abort();
     });
     await page.goto(address);
+    const wordmark = page.getByRole("img", { name: "Vistink", exact: true });
+    await wordmark.waitFor();
+    assert.equal(
+      await wordmark.evaluate((img) =>
+        img instanceof HTMLImageElement ? img.naturalWidth : 0,
+      ),
+      240,
+    );
     const add = page.getByRole("button", { name: "Wi-Fiを追加" });
     for (let i = 0; i < 4; i++) await add.click();
     const ssids = page.getByLabel("SSID（手入力可）", { exact: true });

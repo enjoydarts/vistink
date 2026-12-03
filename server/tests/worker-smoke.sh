@@ -160,6 +160,30 @@ try:
         time.sleep(0.1)
     else:
         raise RuntimeError("Worker or renderer failed to reach readiness")
+    brand = pathlib.Path("assets/brand")
+    for url, file, mime in [
+        ("/favicon.ico", "favicon.ico", "image/x-icon"),
+        ("/brand/logo-240.png", "logo-240.png", "image/png"),
+        ("/brand/icon-32.png", "icon-32.png", "image/png"),
+        ("/brand/icon-192.png", "icon-192.png", "image/png"),
+        ("/brand/icon-512.png", "icon-512.png", "image/png"),
+        ("/brand/apple-touch-icon.png", "apple-touch-icon.png", "image/png"),
+        ("/brand/og-image-1200x630.png", "og-image-1200x630.png", "image/png"),
+    ]:
+        status, headers, content = request("GET", url)
+        assert status == 200, (url, status)
+        assert headers["content-type"] == mime and headers["x-content-type-options"] == "nosniff"
+        assert content == (brand/file).read_bytes(), url
+    status, headers, content = request("GET", "/manifest.webmanifest")
+    assert status == 200 and headers["content-type"].startswith("application/manifest+json")
+    manifest = json.loads(content)
+    assert {(icon["sizes"], icon["src"]) for icon in manifest["icons"]} == {
+        ("192x192", "/brand/icon-192.png"), ("512x512", "/brand/icon-512.png"),
+    }
+    assert request("HEAD", "/favicon.ico")[0] == 200
+    assert request("GET", "/brand/original.png")[0] == 404
+    assert request("POST", "/brand/icon-192.png", "{}")[0] == 404
+    print("Local Studio assets: official icon, logo, OG and touch image bytes plus manifest")
     sample = {"schema_version":1, "firmware_version":"0.1.0", "temperature_c":22.4,
               "humidity_percent":48.2, "battery_voltage":3.91, "battery_percent":86,
               "wifi":{"ssid":"synthetic", "ipv4":"192.0.2.5", "rssi_dbm":-48},
