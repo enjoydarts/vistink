@@ -41,7 +41,10 @@ base = (
     "VISTINK_LOCATION_TOKEN_SHA256=" + hashlib.sha256(location.encode()).hexdigest() + "\n"
     "VISTINK_CYCRIO_TOKEN=\n"
 )
-(path/"fixture.vars").write_text("VISTINK_DATA_MODE=fixture\n" + base)
+(path/"fixture.vars").write_text(
+    "VISTINK_DATA_MODE=fixture\n"
+    "VISTINK_TELEMETRY_STEPS='{\"temperatureC\":2}'\n" + base
+)
 (path/"live.vars").write_text("VISTINK_DATA_MODE=live\n" + base)
 PY
 node --input-type=module - "$vistink_smoke_dir" "$vistink_fixture_env" <<'JS'
@@ -148,10 +151,11 @@ try:
     assert headers["x-frame-sha256"] == digest
     assert "no-store" in headers["cache-control"]
     sample["last_frame_sha256"] = digest
+    sample["temperature_c"] = 22.9  # Same two-degree display bin as 22.4.
     data = json.dumps(sample)
     status, headers, frame = request("POST", route, data, token)
     assert status == 204 and not frame, status
-    print("Local workerd over certificate-verified HTTPS/1.0: 401, 403, 200 192016 bytes and verified SHA-256, 204")
+    print("Local workerd over certificate-verified HTTPS/1.0: 401, 403, 200 192016 bytes and verified SHA-256, 204 within the configured display step")
     ota = "/v1/devices/e1002-dev/firmware/"
     assert request("GET", ota + "manifest")[0] == 401
     assert request("GET", "/v1/devices/other/firmware/manifest", bearer=token)[0] == 403

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fixtureDashboard } from "../fixtures/frame.ts";
 import { framePayload, sha256 } from "../src/frame.ts";
+import { readTelemetrySteps } from "../src/render/telemetry-view.ts";
 import {
   frameApp,
   type FrameServices,
@@ -25,7 +26,7 @@ const observation = {
   last_frame_sha256: null as string | null,
 };
 
-function harness() {
+function harness(steps?: string) {
   const cache = new Map<string, StoredFrame>();
   const rendered: string[] = [];
   let timestamp = "2026-12-02T11:00:00Z";
@@ -36,7 +37,8 @@ function harness() {
   const services: FrameServices = {
     deviceTokens,
     now: () => new Date(timestamp),
-    buildDashboard: async (data, now) => fixtureDashboard(data, now),
+    buildDashboard: async (data, now) =>
+      fixtureDashboard(data, now, readTelemetrySteps(steps)),
     allowed: async () => !limited,
     read: async (id) => cache.get(id) ?? null,
     write: async (id, stored) => {
@@ -120,6 +122,25 @@ test("renders once and returns 204 only for the cached, matching frame digest", 
   assert.equal(old.headers.get("x-frame-sha256"), digest);
   assert.equal(h.rendered.length, 1);
   assert.match(h.rendered[0], /2026\/12\/02 20:00/);
+});
+
+test("uses configured temperature steps consistently in the displayed frame and change detection", async () => {
+  const h = harness('{"temperatureC":2}');
+  const first = await h.request();
+  assert.equal(first.status, 200);
+  assert.match(h.rendered[0], /室温<strong>22\.0°C<\/strong>/);
+  const requestTemperature = (temperature_c: number) =>
+    h.request({
+      body: JSON.stringify({
+        ...observation,
+        temperature_c,
+        last_frame_sha256: first.headers.get("x-frame-sha256"),
+      }),
+    });
+  assert.equal((await requestTemperature(22.9)).status, 204);
+  assert.equal(h.rendered.length, 1);
+  assert.equal((await requestTemperature(23.1)).status, 200);
+  assert.match(h.rendered[1], /室温<strong>24\.0°C<\/strong>/);
 });
 
 test("repairs changed cached bytes before acknowledging a match without advancing the display time", async () => {

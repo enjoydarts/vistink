@@ -14,6 +14,7 @@
     "VISTINK_DATA_MODE": "disabled",
     "VISTINK_RENDERER_PORT": "8788",
     "VISTINK_OPEN_METEO": "disabled",
+    "VISTINK_TELEMETRY_STEPS": "{}",
     "VISTINK_CYCRIO_ORIGIN": "https://api.cycrio.com",
     "VISTINK_STUDIO_ORIGIN": "",
     "VISTINK_ACCESS_ISSUER": "",
@@ -56,7 +57,10 @@
       "workers_dev": true,
       "preview_urls": false,
       "browser": { "binding": "VISTINK_BROWSER" },
-      "vars": { "VISTINK_DATA_MODE": "fixture" },
+      "vars": {
+        "VISTINK_DATA_MODE": "fixture",
+        "VISTINK_TELEMETRY_STEPS": "{}",
+      },
       "secrets": { "required": ["VISTINK_DEVICE_TOKEN_SHA256S"] },
       "kv_namespaces": [{ "binding": "VISTINK_KV" }],
       "ratelimits": [

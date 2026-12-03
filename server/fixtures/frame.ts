@@ -4,9 +4,16 @@ import type { Telemetry } from "../src/telemetry.ts";
 
 import { jstDate } from "../src/jst.ts";
 
-import { telemetryDisplay } from "../src/render/telemetry-view.ts";
+import {
+  telemetryDisplay,
+  type TelemetrySteps,
+} from "../src/render/telemetry-view.ts";
 
-export function fixtureDashboard(data: Telemetry, timestamp: Date): Dashboard {
+export function fixtureDashboard(
+  data: Telemetry,
+  timestamp: Date,
+  steps?: TelemetrySteps,
+): Dashboard {
   const weather = demo.weather;
   const renewals = demo.renewals;
   return {
@@ -36,6 +43,6 @@ export function fixtureDashboard(data: Telemetry, timestamp: Date): Dashboard {
             })),
           }
         : renewals,
-    ...telemetryDisplay(data),
+    ...telemetryDisplay(data, steps),
   };
 }

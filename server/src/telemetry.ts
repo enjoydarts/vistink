@@ -12,6 +12,13 @@ export interface Telemetry {
   last_frame_sha256: string | null;
 }
 
+export const telemetryRanges = {
+  temperatureC: [-45, 130],
+  humidityPercent: [0, 100],
+  rssiDbm: [-127, 0],
+  batteryPercent: [0, 100],
+} as const;
+
 const maxRequestSize = 2_048;
 const ipv4Pattern = /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/;
 const versionPattern =
@@ -43,11 +50,11 @@ function valid(value: unknown): value is Telemetry {
     typeof value.firmware_version === "string" &&
     value.firmware_version.length <= 64 &&
     versionPattern.test(value.firmware_version) &&
-    number(value.temperature_c, -45, 130) &&
-    number(value.humidity_percent, 0, 100) &&
+    number(value.temperature_c, ...telemetryRanges.temperatureC) &&
+    number(value.humidity_percent, ...telemetryRanges.humidityPercent) &&
     number(value.battery_voltage, 2.5, 4.5) &&
-    number(value.battery_percent, 0, 100) &&
-    number(rssi, -127, 0) &&
+    number(value.battery_percent, ...telemetryRanges.batteryPercent) &&
+    number(rssi, ...telemetryRanges.rssiDbm) &&
     (ssid === null ||
       (typeof ssid === "string" &&
         ssid.isWellFormed() &&

@@ -7,6 +7,7 @@ import { maxLogoPngBytes, type CachedLogo } from "./providers/logos.ts";
 import { frameApp } from "./routes/frame.ts";
 import { renderCloudFrame, renderCloudLogo } from "./render/browser-run.ts";
 import { height, width } from "./render/dashboard.ts";
+import { readTelemetrySteps } from "./render/telemetry-view.ts";
 import { kvFrames } from "./storage/frames.ts";
 export { HomeObject } from "./storage/home-object.ts";
 
@@ -85,7 +86,8 @@ export default {
         (await env.VISTINK_FRAME_LIMIT.limit({ key: id })).success,
       ...kvFrames(env.VISTINK_KV),
       buildDashboard: async (telemetry, now) => {
-        if (mode === "fixture") return fixtureDashboard(telemetry, now);
+        const steps = readTelemetrySteps(env.VISTINK_TELEMETRY_STEPS);
+        if (mode === "fixture") return fixtureDashboard(telemetry, now, steps);
         if (!home) throw new Error("Data source disabled");
         return liveDashboard(
           {
@@ -125,6 +127,7 @@ export default {
           },
           telemetry,
           now,
+          steps,
         );
       },
       location:

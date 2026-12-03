@@ -10,7 +10,10 @@ import {
 } from "./providers/logos.ts";
 import { getForecast, presentWeather } from "./providers/open-meteo.ts";
 import type { Dashboard, Section } from "./render/model.ts";
-import { telemetryDisplay } from "./render/telemetry-view.ts";
+import {
+  telemetryDisplay,
+  type TelemetrySteps,
+} from "./render/telemetry-view.ts";
 import { presentCache, type Home, type SourceUpdates } from "./storage/home.ts";
 import type { HomeObject } from "./storage/home-object.ts";
 import type { Telemetry } from "./telemetry.ts";
@@ -44,6 +47,7 @@ export async function liveDashboard(
   services: LiveSources,
   telemetry: Telemetry,
   now: Date,
+  steps?: TelemetrySteps,
 ): Promise<Dashboard> {
   const timestamp = now.getTime();
   const cycrio = services.cycrio;
@@ -132,6 +136,6 @@ export async function liveDashboard(
       (rate) => ({ rate: rate.rate, observedAt: rate.observedAt }),
     ),
     renewals: renewalsView,
-    ...telemetryDisplay(telemetry),
+    ...telemetryDisplay(telemetry, steps),
   };
 }
