@@ -10,7 +10,10 @@ test("renders Japanese date, five market indices and five subscription columns",
   }
   assert.match(html, /51,240\.00/);
   assert.match(html, /\+417\.00/);
-  assert.match(html, /12月2日 <span class="weekday">水曜日<\/span>/);
+  assert.match(
+    html,
+    /2026年（令和8年）12月2日 <span class="weekday">水曜日<\/span>/,
+  );
   assert.match(html, /更新 2026\/12\/02 19:30/);
   assert.match(html, /Vistink v0\.1\.0/);
   assert.match(html, /¥33,600/);
@@ -19,6 +22,12 @@ test("renders Japanese date, five market indices and five subscription columns",
   assert.doesNotMatch(html, /翌日から7日間の予報/);
   assert.equal(html.match(/class="renewal"/g)?.length, 5);
   assert.doesNotMatch(html, /<script/);
+});
+
+test("the Gregorian date and era year change together at midnight in JST", () => {
+  const header = (renderedAt: string) => dashboardHtml({ ...demo, renderedAt });
+  assert.match(header("2019-04-30T14:59:00Z"), /2019年（平成31年）4月30日/);
+  assert.match(header("2019-04-30T15:00:00Z"), /2019年（令和元年）5月1日/);
 });
 
 test("keeps missing values and escapes untrusted display strings", () => {

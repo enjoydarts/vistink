@@ -16,6 +16,12 @@ const dateLabel = new Intl.DateTimeFormat("ja-JP", {
   month: "long",
   day: "numeric",
 });
+const eraYear = new Intl.DateTimeFormat("ja-JP", {
+  timeZone: tokyo,
+  calendar: "japanese",
+  era: "long",
+  year: "numeric",
+});
 const weekday = new Intl.DateTimeFormat("ja-JP", {
   timeZone: tokyo,
   weekday: "long",
@@ -79,7 +85,7 @@ h1 { font-size: 27px; white-space: nowrap; }
 .details dd { margin: 0; font-size: 18px; font-weight: 700; }
 .details dd small { margin-left: 3px; font-size: 14px; }
 .indoor { height: 90px; border: 2px solid; border-radius: 5px; padding: 10px 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); font-size: 14px; line-height: 19px; }
-.indoor div { padding-left: 12px; white-space: nowrap; }
+.indoor div { display: grid; align-content: center; justify-items: center; white-space: nowrap; }
 .indoor div + div { border-left: 1px solid; }
 .indoor strong { display: block; font-size: 34px; line-height: 45px; }
 .indoor strong.compact { font-size: 26px; }
@@ -277,6 +283,7 @@ export function dashboardHtml(
 ): string {
   const timestamp = new Date(data.renderedAt);
   const today = dateKey.format(timestamp);
+  const headerDate = `${today.slice(0, 4)}年（${eraYear.format(timestamp)}）${dateLabel.format(timestamp)}`;
   const weather = sectionItems(data.weather);
   const icon = weather?.icon ?? "unknown";
   const fx = data.market.usdJpy;
@@ -305,7 +312,7 @@ export function dashboardHtml(
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:">
 <title>Vistink ダッシュボード</title><style>${font}\n${css}</style></head>
 <body><main id="dashboard">
-<header><h1>${dateLabel.format(timestamp)} <span class="weekday">${weekday.format(timestamp)}</span></h1><span class="location cut" title="${location}">${location}</span></header>
+<header><h1>${headerDate} <span class="weekday">${weekday.format(timestamp)}</span></h1><span class="location cut" title="${location}">${location}</span></header>
 <section class="current" aria-label="現在の天気と室内環境">
 <div class="weather-card ${icon}">${weatherIcon(icon)}
 <div class="outside${outside.length > 3 ? " compact" : ""}" data-field="outside">${outside}</div>

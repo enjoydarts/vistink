@@ -172,13 +172,11 @@ export default {
               openMeteoEnabled,
               reverseGeocodingEnabled,
               market: readMarket,
-              marketBudget: market
-                ? () => market.object.readBudget()
+              marketUsage: market
+                ? () => market.object.readUsageSummary()
                 : undefined,
               refreshMarketUsage: market
-                ? async () => {
-                    await market.object.refreshUsage();
-                  }
+                ? () => market.object.refreshUsage()
                 : undefined,
               allowed: async () =>
                 (await locationLimit.limit({ key: "studio" })).success,

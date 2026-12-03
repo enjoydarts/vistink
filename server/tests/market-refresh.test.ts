@@ -338,7 +338,7 @@ test("usage 403 preserves quotes and disables later automatic and manual usage r
   assert.equal(h.published[0].usage?.failure, "auth");
   h.move(start + 24 * hour);
   assert.equal(await h.run(), "updated");
-  assert.equal(await h.probeUsage(), "skipped");
+  assert.equal(await h.probeUsage(), "failed");
   assert.equal(h.published[1].quotes.nikkei.status, "ready");
   assert.equal(h.published[1].usage?.failure, "auth");
   assert.deepEqual(h.calls, ["quotes", "usage", "quotes"]);
@@ -366,15 +366,39 @@ test("history retries share the 12 units already reserved by hourly retries", as
 test("manual usage can update account status without changing quotes or charging the budget", async () => {
   const h = fixture();
   await h.run();
-  h.move(start + 59 * 60_000);
-  assert.equal(await h.probeUsage(), "skipped");
-  h.move(start + 75 * 60_000);
+  h.move(start + 59_999);
+  assert.equal(await h.probeUsage(), "recent");
+  h.move(start + 60_000);
   const [a, b] = await Promise.all([h.probeUsage(), h.probeUsage()]);
-  assert.deepEqual([a, b], ["updated", "skipped"]);
+  assert.deepEqual([a, b], ["updated", "busy"]);
   assert.deepEqual(h.calls, ["quotes", "usage", "usage"]);
   assert.equal(h.state().normalUnits, 6);
-  assert.equal(h.published[1].refreshedAt, h.published[0].refreshedAt);
-  assert.deepEqual(h.published[0].quotes, h.published[1].quotes);
+  assert.equal(h.published.length, 1);
+  assert.equal(h.state().snapshot?.usage?.observedAt, start + 60_000);
+  assert.equal(h.state().snapshot?.refreshedAt, h.published[0].refreshedAt);
+  assert.deepEqual(h.published[0].quotes, h.state().snapshot?.quotes);
+});
+
+test("a failed manual usage lookup retains the last account observation", async () => {
+  let failing = false;
+  const h = fixture({
+    async usage() {
+      if (failing) throw { kind: "transient" };
+      return {
+        apiRequests: 20,
+        apiRequestsDate: "2026-12-03",
+        dailyRateLimit: 20,
+        extraLimit: 12_000,
+      };
+    },
+  });
+  await h.run();
+  failing = true;
+  h.move(start + 60_000);
+  assert.equal(await h.probeUsage(), "failed");
+  assert.equal(h.state().snapshot?.usage?.observedAt, start);
+  assert.equal(h.state().snapshot?.usage?.data?.extraLimit, 12_000);
+  assert.equal(h.state().snapshot?.usage?.failure, "transient");
 });
 
 test("rejects old scheduled events, overlapping starts, and completion after its deadline", async () => {

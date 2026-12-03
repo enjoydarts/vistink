@@ -14,6 +14,7 @@ import type {
 const hour = 3_600_000;
 const day = 24 * hour;
 const slotFreshness = 15 * 60_000;
+const usageCooldown = 60_000;
 const lease = 2 * 60_000;
 const batchUnits = 6;
 const dailyUnits = 150;
@@ -59,6 +60,9 @@ export interface MarketSnapshot {
   usage: MarketUsageStatus | null;
   budget: { day: string; normalUnits: number; reserveUnits: number };
 }
+
+export type MarketUsageOutcome = "updated" | "recent" | "busy" | "failed";
+export type MarketUsageSummary = Pick<MarketSnapshot, "budget" | "usage">;
 
 export type MarketRefreshProvider = Pick<MarketProvider, "quotes" | "usage"> &
   Partial<Pick<MarketProvider, "daily" | "history">>;
@@ -225,6 +229,13 @@ function reserveExtra(
   return true;
 }
 
+function usageRecentlyAttempted(state: MarketLedger, now: number) {
+  return (
+    state.usageAttemptedAt !== null &&
+    now - state.usageAttemptedAt < usageCooldown
+  );
+}
+
 function reserveUsage(services: Services, ticket: Ticket): boolean {
   const state = current(services, ticket);
   const now = services.now();
@@ -234,7 +245,7 @@ function reserveUsage(services: Services, ticket: Ticket): boolean {
     state.pause ||
     state.entitlementBlocks.usage ||
     (ticket.purpose === "quotes" && state.usageDay === today) ||
-    (state.usageAttemptedAt !== null && now - state.usageAttemptedAt < hour)
+    usageRecentlyAttempted(state, now)
   )
     return false;
   state.usageDay = today;
@@ -527,19 +538,19 @@ export async function refreshMarket(
 export async function refreshMarketUsage(
   services: Services,
   identity: string,
-): Promise<"updated" | "skipped"> {
+): Promise<MarketUsageOutcome> {
   const now = services.now();
+  if (!Number.isFinite(now)) return "failed";
   const state = services.load();
   const slot = Math.floor(now / hour) * hour;
   if (
-    !Number.isFinite(now) ||
     (state.active && state.active.expiresAt > now) ||
-    (now - slot < slotFreshness && state.lastSlot !== slot) ||
-    (state.usageAttemptedAt !== null && now - state.usageAttemptedAt < hour) ||
-    !prepare(state, identity, now) ||
-    state.entitlementBlocks.usage
+    (now - slot < slotFreshness && state.lastSlot !== slot)
   )
-    return "skipped";
+    return "busy";
+  if (!prepare(state, identity, now) || state.entitlementBlocks.usage)
+    return "failed";
+  if (usageRecentlyAttempted(state, now)) return "recent";
   const ticket: Ticket = {
     identity,
     slot,
@@ -551,7 +562,7 @@ export async function refreshMarketUsage(
   const previous = state.snapshot;
   const usage = await getUsage(services, ticket, previous?.usage ?? null, null);
   const settled = current(services, ticket);
-  if (!settled) return "skipped";
+  if (!settled) return "failed";
   const quotes =
     previous?.quotes ??
     (Object.fromEntries(
@@ -568,8 +579,7 @@ export async function refreshMarketUsage(
   settled.snapshot = snapshot;
   services.save(settled);
   reportUsage(services, previous?.usage, snapshot.usage);
-  await services.publish(identity, snapshot);
-  return "updated";
+  return usage?.data && !usage.failure ? "updated" : "failed";
 }
 
 function reserveHistory(

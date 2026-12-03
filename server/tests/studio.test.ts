@@ -278,3 +278,49 @@ test("Studio keeps selected page and ordering settings behind same-origin admin 
   );
   assert.deepEqual(changes, [device, "vix", device, ordered, "true"]);
 });
+
+test("usage refresh shows the latest account observation and the reason for keeping the previous result", async () => {
+  const h = await harness();
+  const studio = h.services.studio!;
+  studio.market = async () => null;
+  studio.marketUsage = async () => ({
+    budget: { day: "2026-12-02", normalUnits: 18, reserveUnits: 0 },
+    usage: {
+      observedAt: now.getTime(),
+      data: {
+        apiRequests: 20,
+        apiRequestsDate: "2026-12-02",
+        dailyRateLimit: 20,
+        extraLimit: 1234,
+      },
+      failure: null,
+      warnings: [],
+      localUnitsAtObservation: 18,
+    },
+  });
+  const url = origin + preview + "/market-usage?page=vix";
+  const outcomes = [
+    ["updated", /使用量と追加残高を更新しました/],
+    ["recent", /直近1分以内に照会/],
+    ["busy", /市場データの取得処理中/],
+    ["failed", /使用量を取得できませんでした/],
+  ] as const;
+  const current = await h.request(origin + preview, { headers: access });
+  assert.match(await current.text(), /追加残高 1,234 コール/);
+  for (const [outcome, message] of outcomes) {
+    studio.refreshMarketUsage = async () => outcome;
+    const unauthenticated = await h.request(url, { method: "POST" });
+    assert.equal(unauthenticated.status, 401);
+    const response = await h.request(url, {
+      method: "POST",
+      headers: { ...access, origin },
+    });
+    assert.equal(response.status, 303);
+    const redirect = origin + response.headers.get("location");
+    assert.match(redirect, /usage=.*&page=vix#market-heading$/);
+    const html = await (await h.request(redirect, { headers: access })).text();
+    assert.match(html, message);
+    assert.match(html, /EODHDの日次枠の消費\s+20\s*\/\s*20 コール/);
+    assert.match(html, /追加残高 1,234 コール/);
+  }
+});

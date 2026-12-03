@@ -4,6 +4,7 @@ import {
   marketSnapshotKey,
   type MarketHistoryEntry,
   type MarketSnapshot,
+  type MarketUsageSummary,
 } from "../../src/market-refresh.ts";
 import { marketIds, marketInstruments } from "../../src/market.ts";
 import { MarketObject as ProductionMarketObject } from "../../src/storage/market-object.ts";
@@ -140,7 +141,11 @@ export default {
         env.VISTINK_KV.get<MarketSnapshot>(marketSnapshotKey(identity), "json"),
         env.VISTINK_KV.get(marketSnapshotKey(unconfiguredIdentity)),
         env.VISTINK_KV.get(marketHistoryKey(unconfiguredIdentity, "nikkei")),
-        object.readBudget(),
+        object
+          .readUsageSummary()
+          .then(
+            (summary: MarketUsageSummary | null) => summary?.budget ?? null,
+          ),
       ]);
     const histories = await Promise.all(
       marketIds.map(async (id) => ({

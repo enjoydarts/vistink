@@ -11,6 +11,8 @@ import {
   type MarketHistoryEntry,
   type MarketLedger,
   type MarketSnapshot,
+  type MarketUsageOutcome,
+  type MarketUsageSummary,
 } from "../market-refresh.ts";
 import { marketIds, type MarketId } from "../market.ts";
 import { eodhdProvider } from "../providers/eodhd.ts";
@@ -176,12 +178,11 @@ export class MarketObject extends DurableObject<MarketEnv> {
       : "skipped";
   }
 
-  async refreshUsage(): Promise<"updated" | "skipped"> {
+  async refreshUsage(): Promise<MarketUsageOutcome> {
     const setup = await this.services();
-    if (setup) await this.retryPublication(setup.identity, pendingQuotes);
-    return setup && !this.publishing
-      ? refreshMarketUsage(setup.services, setup.identity)
-      : "skipped";
+    if (!setup) return "failed";
+    if (this.publishing) return "busy";
+    return refreshMarketUsage(setup.services, setup.identity);
   }
 
   async refreshHistory(scheduledAt: number): Promise<"updated" | "skipped"> {
@@ -192,16 +193,19 @@ export class MarketObject extends DurableObject<MarketEnv> {
       : "skipped";
   }
 
-  async readBudget(): Promise<MarketSnapshot["budget"] | null> {
+  async readUsageSummary(): Promise<MarketUsageSummary | null> {
     const token = this.env.EODHD_API_TOKEN?.trim();
     if (!token) return null;
     const identity = await marketCredentialIdentity(token);
     const state = this.load();
     return state.identity === identity && state.budgetDay
       ? {
-          day: state.budgetDay,
-          normalUnits: state.normalUnits,
-          reserveUnits: state.reserveUnits,
+          budget: {
+            day: state.budgetDay,
+            normalUnits: state.normalUnits,
+            reserveUnits: state.reserveUnits,
+          },
+          usage: state.snapshot?.usage ?? null,
         }
       : null;
   }

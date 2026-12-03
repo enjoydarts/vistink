@@ -9,6 +9,8 @@ import type {
   MarketFailure,
   MarketHistoryEntry,
   MarketSnapshot,
+  MarketUsageOutcome,
+  MarketUsageSummary,
 } from "../market-refresh.ts";
 import { presentMarket } from "../market-view.ts";
 import {
@@ -28,9 +30,9 @@ export interface StudioServices {
   openMeteoEnabled?: boolean;
   reverseGeocodingEnabled?: boolean;
   market?(): Promise<MarketSnapshot | null>;
-  marketBudget?(): Promise<MarketSnapshot["budget"] | null>;
+  marketUsage?(): Promise<MarketUsageSummary | null>;
   marketHistory?(id: MarketId): Promise<MarketHistoryEntry | null>;
-  refreshMarketUsage?(): Promise<void>;
+  refreshMarketUsage?(): Promise<MarketUsageOutcome>;
   verify(assertion: string): Promise<boolean>;
   allowed(): Promise<boolean>;
   locationObservedAt(): Promise<number | null>;
@@ -232,18 +234,31 @@ function marketError(error: MarketFailure | "missing" | "older" | null) {
   }[error];
 }
 
+const usageMessages = {
+  updated: "EODHDの使用量と追加残高を更新しました。",
+  recent: "直近1分以内に照会したため、前回の結果を表示しています。",
+  busy: "市場データの取得処理中です。少し待ってから再度確認してください。",
+  failed:
+    "EODHDの使用量を取得できませんでした。前回の結果があれば表示しています。",
+} satisfies Record<MarketUsageOutcome, string>;
+
 function marketPanel(
   snapshot: MarketSnapshot | null,
   now: number,
   usageAction: string | undefined,
   history: MarketHistoryEntry | null | undefined,
-  currentBudget: MarketSnapshot["budget"] | null | undefined,
+  currentUsage: MarketUsageSummary | null | undefined,
+  outcome: string | undefined,
 ) {
   const view = presentMarket(snapshot, now);
-  const usage = snapshot?.usage;
+  const usage = currentUsage ? currentUsage.usage : snapshot?.usage;
   const account = usage?.data;
   const utcDate = new Date(now).toISOString().slice(0, 10);
-  const budget = currentBudget ?? snapshot?.budget;
+  const budget = currentUsage?.budget ?? snapshot?.budget;
+  const message =
+    outcome && Object.hasOwn(usageMessages, outcome)
+      ? usageMessages[outcome as MarketUsageOutcome]
+      : null;
   const dateTime = (milliseconds: number | null | undefined) =>
     milliseconds == null ? "—" : locationClock.format(milliseconds);
   const warnings = {
@@ -254,6 +269,7 @@ function marketPanel(
   return html`
     <section aria-labelledby="market-heading">
       <h2 id="market-heading">市場データ</h2>
+      ${message ? html`<p role="status">${message}</p>` : ""}
       <p>
         <a href="https://eodhd.com/">EODHD</a> ・ 最終処理
         ${dateTime(snapshot?.refreshedAt || null)}
@@ -335,7 +351,7 @@ function marketPanel(
         account
           ? html`
               <p>
-                アカウント全体の消費
+                EODHDの日次枠の消費
                 ${account.apiRequests.toLocaleString("ja-JP")} /
                 ${account.dailyRateLimit.toLocaleString("ja-JP")} コール （UTC
                 ${account.apiRequestsDate}
@@ -418,7 +434,7 @@ function previewPage(
   page: PageId,
   config: PageConfig | undefined,
   history: MarketHistoryEntry | null | undefined,
-  currentBudget: MarketSnapshot["budget"] | null | undefined,
+  currentUsage: MarketUsageSummary | null | undefined,
 ) {
   const nonce = studioResponse(context);
   const path = previewPath(id);
@@ -429,13 +445,11 @@ function previewPage(
       ? "地点を保存しました。"
       : saved === "refresh"
         ? "次回のフレーム取得で再生成します。"
-        : saved === "market-usage"
-          ? "使用量の確認結果は、市場データ欄の取得日時と取得状況に表示されます。"
-          : saved === "page"
-            ? "端末の次回通信時に表示するページを指定しました。"
-            : saved === "page-order"
-              ? "ページ設定を保存しました。"
-              : null;
+        : saved === "page"
+          ? "端末の次回通信時に表示するページを指定しました。"
+          : saved === "page-order"
+            ? "ページ設定を保存しました。"
+            : null;
   return context.html(
     layout(
       nonce,
@@ -508,7 +522,22 @@ function previewPage(
             <button>次回取得時に再生成</button>
           </form>
         </section>
-        ${market !== undefined ? marketPanel(market, context.env.now().getTime(), context.var.studio.refreshMarketUsage ? path + "/market-usage" : undefined, history, currentBudget) : ""}
+        ${
+          market !== undefined
+            ? marketPanel(
+                market,
+                context.env.now().getTime(),
+                context.var.studio.refreshMarketUsage
+                  ? path +
+                      "/market-usage" +
+                      (page === "home" ? "" : "?page=" + page)
+                  : undefined,
+                history,
+                currentUsage,
+                context.req.query("usage"),
+              )
+            : ""
+        }
         <section aria-labelledby="location-heading">
           <h2 id="location-heading">滞在先の変更</h2>
           <p>
@@ -596,8 +625,8 @@ studioApp.get("/v1/devices/:id/preview", async (context) => {
   const id = context.req.param("id");
   const page = studioPage(context.req.query("page"));
   if (!page) return context.json({ error: "invalid_page" }, 422);
-  const [frame, observedAt, market, config, history, budget] =
-    await Promise.all([
+  const [frame, observedAt, market, config, history, usage] = await Promise.all(
+    [
       context.env.read(id, page),
       context.var.studio.locationObservedAt().catch(() => undefined),
       context.var.studio.market?.().catch(() => null),
@@ -607,8 +636,9 @@ studioApp.get("/v1/devices/:id/preview", async (context) => {
         : context.var.studio
             .marketHistory?.(marketPageId(page))
             .catch(() => null),
-      context.var.studio.marketBudget?.().catch(() => null),
-    ]);
+      context.var.studio.marketUsage?.().catch(() => null),
+    ],
+  );
   const payload = frame
     ? await verifiedFramePayload(frame.bytes, frame.frameSha256)
     : null;
@@ -621,7 +651,7 @@ studioApp.get("/v1/devices/:id/preview", async (context) => {
     page,
     config,
     history,
-    budget,
+    usage,
   );
 });
 
@@ -663,9 +693,16 @@ studioApp.post("/v1/devices/:id/preview/page-order", async (context) => {
 studioApp.post("/v1/devices/:id/preview/market-usage", async (context) => {
   const refresh = context.var.studio.refreshMarketUsage;
   if (!refresh) return context.notFound();
-  await refresh();
+  const page = studioPage(context.req.query("page"));
+  if (!page) return context.json({ error: "invalid_page" }, 422);
+  const outcome = await refresh().catch((): MarketUsageOutcome => "failed");
+  const query = new URLSearchParams({ usage: outcome });
+  if (page !== "home") query.set("page", page);
   return context.redirect(
-    previewPath(context.req.param("id")) + "?saved=market-usage",
+    previewPath(context.req.param("id")) +
+      "?" +
+      query.toString() +
+      "#market-heading",
     303,
   );
 });

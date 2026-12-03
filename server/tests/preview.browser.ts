@@ -138,6 +138,29 @@ test("long synthetic values stay within their allocated areas and load the embed
       const addresses = [...document.querySelectorAll("[data-field=ipv4]")].map(
         (element) => element.textContent,
       );
+      const heading = document
+        .querySelector("header h1")!
+        .getBoundingClientRect();
+      const place = document
+        .querySelector("header .location")!
+        .getBoundingClientRect();
+      const centeredIndoor = [
+        ...document.querySelectorAll(".indoor > div"),
+      ].map((cell) => {
+        const box = cell.getBoundingClientRect();
+        const label = document.createRange();
+        label.selectNode(cell.firstChild!);
+        const labelBox = label.getBoundingClientRect();
+        const value = cell.querySelector("strong")!.getBoundingClientRect();
+        const center = (box.left + box.right) / 2;
+        return (
+          Math.abs((labelBox.left + labelBox.right) / 2 - center) <= 1 &&
+          Math.abs((value.left + value.right) / 2 - center) <= 1 &&
+          Math.abs(
+            (labelBox.top + value.bottom) / 2 - (box.top + box.bottom) / 2,
+          ) <= 3
+        );
+      });
       return {
         fontLoaded: [...document.fonts].some(
           (face) => face.family === "Vistink Noto" && face.status === "loaded",
@@ -145,6 +168,8 @@ test("long synthetic values stay within their allocated areas and load the embed
         clipped,
         overlaps,
         addresses,
+        headerOverlap: heading.right > place.left,
+        centeredIndoor,
       };
     });
     assert.equal(layout.fontLoaded, true);
@@ -154,6 +179,8 @@ test("long synthetic values stay within their allocated areas and load the embed
       JSON.stringify(layout.overlaps),
     );
     assert.deepEqual(layout.addresses, ["192.0.2.245"]);
+    assert.equal(layout.headerOverlap, false);
+    assert.deepEqual(layout.centeredIndoor, [true, true]);
   } finally {
     await browser.close();
   }
