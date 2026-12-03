@@ -25,9 +25,10 @@ void makeSetupPassphrase(char (&password)[kSetupPassphraseDigits + 1], Random sa
 }
 
 enum class SetupResult { unavailable, closed, saved };
+struct DeviceSettings;
 using PresentSetup = bool (*)(const char* ssid, const char* password);
 using CancelSetup = bool (*)();
 
-SetupResult runSetupPortal(PresentSetup present, CancelSetup cancelled);
+SetupResult runSetupPortal(const DeviceSettings& initial, PresentSetup present, CancelSetup cancelled);
 
 }  // namespace vistink

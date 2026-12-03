@@ -29,25 +29,38 @@ int main() {
     serializeJson(detected, json);
     assert(json == R"JSON(["合成 <fixture>\"","0123456789abcdefghijklmnopqrstuv"])JSON");
 
-    const std::string body = R"JSON({
+    const std::string registration = R"JSON({
         "origin":"https://setup.example.invalid",
         "deviceId":"e1002-test",
         "token":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
         "ca":"-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----\n",
         "updateMinutes":15,
         "quietStart":1380,
-        "quietEnd":360,
+        "quietEnd":360
+    })JSON";
+    const std::string body = R"JSON({
         "wifi":[{"ssid":"合成","password":"fixture-passphrase"},{"ssid":"backup","password":"backup-password"}]
     })JSON";
     DeviceSettings settings{};
+    assert(!parseSetupRequest(body.data(), body.size(), settings));
+    assert(parseProvisionRequest(registration.data(), registration.size(), settings));
+    assert(validDeviceSettings(settings) && settings.wifiCount == 0);
     assert(parseSetupRequest(body.data(), body.size(), settings));
     assert(settings.wifiCount == 2 && settings.updateMinutes == 15 && settings.quietEnd == 360);
     assert(std::strcmp(settings.wifi[1].ssid, "backup") == 0);
+    assert(std::strcmp(settings.origin, "https://setup.example.invalid") == 0);
+    assert(std::strcmp(settings.deviceId, "e1002-test") == 0 && std::strlen(settings.token) == 43);
+    assert(!parseSetupRequest(registration.data(), registration.size(), settings));
+    const std::string injected = R"({"origin":"https://elsewhere.invalid","wifi":[{"ssid":"guest","password":"fixture-passphrase"}]})";
+    assert(!parseSetupRequest(injected.data(), injected.size(), settings));
 
     const auto change = [&](const std::string& from, const std::string& to) {
-        auto modified = body;
+        const bool provisioning = registration.find(from) != std::string::npos;
+        auto modified = provisioning ? registration : body;
+        auto scratch = settings;
         modified.replace(modified.find(from), from.size(), to);
-        return parseSetupRequest(modified.data(), modified.size(), settings);
+        return provisioning ? parseProvisionRequest(modified.data(), modified.size(), scratch)
+                            : parseSetupRequest(modified.data(), modified.size(), scratch);
     };
     assert(!change("backup", R"(bad\u0000ssid)"));
     assert(!change("fixture-passphrase", "short"));
@@ -57,6 +70,8 @@ int main() {
     assert(!change("https://", "http://"));
     assert(!parseSetupRequest(body.data(), body.size() - 1, settings));
     assert(!parseSetupRequest(body.data(), kMaxSetupBody + 1, settings));
+    assert(parseProvisionRequest(registration.data(), registration.size(), settings));
+    assert(settings.wifiCount == 2 && std::strcmp(settings.wifi[1].ssid, "backup") == 0);
 
     assert(isSetupOrigin("192.168.4.1", "http://192.168.4.1"));
     assert(isSetupOrigin("192.168.4.1:80", "http://192.168.4.1"));

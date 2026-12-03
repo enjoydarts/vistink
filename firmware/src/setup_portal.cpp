@@ -5,7 +5,6 @@
 #include <esp_http_server.h>
 #include <esp_system.h>
 #include <esp_wifi.h>
-#include <mbedtls/x509_crt.h>
 
 #include <algorithm>
 #include <atomic>
@@ -24,6 +23,9 @@ constexpr uint32_t kSaveRequestMs = 5000;
 enum class SetupState { active, saving, saved, closed };
 
 struct SetupSession {
+    explicit SetupSession(const DeviceSettings& initial) : settings(initial) {}
+
+    const DeviceSettings& settings;
     uint32_t opened = 0;
     std::atomic<SetupState> state{SetupState::active};
     String networks;
@@ -89,17 +91,6 @@ bool readHeader(httpd_req_t* request, const char* name, char (&value)[Length]) {
     return size && size < Length && httpd_req_get_hdr_value_str(request, name, value, Length) == ESP_OK;
 }
 
-bool validCa(const char* pem) {
-    mbedtls_x509_crt chain;
-    mbedtls_x509_crt_init(&chain);
-    const int parsed = mbedtls_x509_crt_parse(&chain, reinterpret_cast<const uint8_t*>(pem),
-                                              std::strlen(pem) + 1);
-    bool valid = parsed == 0 && chain.raw.len > 0;
-    for (auto* cert = &chain; valid && cert; cert = cert->next) valid = cert->ca_istrue != 0;
-    mbedtls_x509_crt_free(&chain);
-    return valid;
-}
-
 esp_err_t showPage(httpd_req_t* request) {
     char host[24];
     if (!readHeader(request, "Host", host) || !isSetupOrigin(host, kSetupOrigin)) {
@@ -144,7 +135,7 @@ esp_err_t savePage(httpd_req_t* request) {
     if (session.state.load() != SetupState::active) return reply(request, "409 Conflict", "Setup closing\n");
 
     auto body = std::unique_ptr<char[]>(new (std::nothrow) char[request->content_len]);
-    auto settings = std::unique_ptr<DeviceSettings>(new (std::nothrow) DeviceSettings{});
+    auto settings = std::unique_ptr<DeviceSettings>(new (std::nothrow) DeviceSettings(session.settings));
     if (!body || !settings) return reply(request, "503 Service Unavailable", "Try again\n");
     const uint32_t started = millis();
     size_t read = 0;
@@ -158,7 +149,7 @@ esp_err_t savePage(httpd_req_t* request) {
         read += static_cast<size_t>(received);
     }
     if (millis() - started >= kSaveRequestMs) return reply(request, "408 Request Timeout", "Request expired\n");
-    if (!parseSetupRequest(body.get(), read, *settings) || !validCa(settings->ca)) {
+    if (!parseSetupRequest(body.get(), read, *settings)) {
         return reply(request, "422 Unprocessable Content", "Invalid settings\n");
     }
 
@@ -214,14 +205,15 @@ httpd_handle_t serveSetup(SetupSession& session) {
 
 }  // namespace
 
-SetupResult runSetupPortal(PresentSetup present, CancelSetup cancelled) {
+SetupResult runSetupPortal(const DeviceSettings& initial, PresentSetup present, CancelSetup cancelled) {
+    if (!initial.revision || !validDeviceSettings(initial)) return SetupResult::unavailable;
     WiFi.persistent(false);
     if (!WiFi.mode(WIFI_STA)) return SetupResult::unavailable;
     WiFi.setAutoReconnect(false);
     WiFi.disconnect(false, false);
     char password[kSetupPassphraseDigits + 1];
     makeSetupPassphrase(password, esp_random);
-    SetupSession session;
+    SetupSession session(initial);
     scanSetupNetworks(session);
     if (!WiFi.mode(WIFI_OFF)) return SetupResult::unavailable;
     char ssid[32];

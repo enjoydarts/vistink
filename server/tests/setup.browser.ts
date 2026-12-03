@@ -48,9 +48,14 @@ test("the firmware setup page selects scanned SSIDs, posts same-origin JSON, and
     for (let i = 0; i < 3; i++)
       await page.getByRole("button", { name: "削除" }).last().click();
 
-    const token = "A".repeat(43);
-    const certificate =
-      "-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----";
+    for (const name of [
+      "APIオリジン",
+      "端末ID",
+      "端末トークン",
+      "TLSのCA証明書（PEM）",
+    ]) {
+      assert.equal(await page.getByLabel(name, { exact: true }).count(), 0);
+    }
     await detected.first().selectOption({ label: scannedSsid });
     assert.equal(await ssids.first().inputValue(), scannedSsid);
     await detected.last().selectOption("backup-network");
@@ -58,13 +63,6 @@ test("the firmware setup page selects scanned SSIDs, posts same-origin JSON, and
     assert.equal(await detected.last().inputValue(), "");
     await page.getByLabel("WPA2パスワード").first().fill("fixture-password");
     await page.getByLabel("WPA2パスワード").last().fill("backup-password");
-    await page.getByLabel("APIオリジン").fill("https://api.example.invalid");
-    await page.getByLabel("端末ID").fill("e1002-test");
-    await page.getByLabel("端末トークン").fill(token);
-    await page.getByLabel("TLSのCA証明書（PEM）").fill(certificate);
-    await page.getByLabel("確認間隔（分）").fill("15");
-    await page.getByLabel("夜間停止の開始（JST）").fill("23:00");
-    await page.getByLabel("夜間停止の終了（JST）").fill("06:00");
     const pending = page.waitForRequest(address + "/settings");
     await page.getByRole("button", { name: "保存する" }).click();
     const request = await pending;
@@ -73,25 +71,13 @@ test("the firmware setup page selects scanned SSIDs, posts same-origin JSON, and
     assert.equal(await request.headerValue("content-type"), "application/json");
     assert.ok(request.postDataBuffer()!.byteLength < 8192);
     assert.deepEqual(request.postDataJSON(), {
-      origin: "https://api.example.invalid",
-      deviceId: "e1002-test",
-      token,
-      ca: certificate,
-      updateMinutes: 15,
-      quietStart: 1380,
-      quietEnd: 360,
       wifi: [
         { ssid: scannedSsid, password: "fixture-password" },
         { ssid: "hidden-backup", password: "backup-password" },
       ],
     });
     await page.getByText("保存しました。元のWi-Fiに戻れます。").waitFor();
-    assert.equal(await page.getByLabel("端末トークン").inputValue(), "");
     assert.equal(await page.getByLabel("WPA2パスワード").inputValue(), "");
-    assert.equal(
-      await page.getByLabel("TLSのCA証明書（PEM）").inputValue(),
-      "",
-    );
     for (const fixture of [
       {
         response: { status: 200, json: [] },

@@ -32,6 +32,7 @@ struct DeviceSettings {
 enum class SettingsLoad { absent, loaded, unavailable };
 SettingsLoad loadDeviceSettings(DeviceSettings& settings);
 bool saveDeviceSettings(const DeviceSettings& settings);
+bool provisionDeviceOverUsb();
 uint8_t readPreferredWifi(const DeviceSettings& settings);
 void rememberPreferredWifi(const DeviceSettings& settings, uint8_t profile);
 
@@ -97,7 +98,7 @@ inline bool validWifiProfile(const WifiProfile& profile) {
 }
 
 inline bool validDeviceSettings(const DeviceSettings& settings) {
-    if (settings.version != kSettingsVersion || !settings.wifiCount || settings.wifiCount > kMaxWifiProfiles ||
+    if (settings.version != kSettingsVersion || settings.wifiCount > kMaxWifiProfiles ||
         settings.updateMinutes < 15 || settings.updateMinutes > 180 ||
         settings.quietStart >= 1440 || settings.quietEnd >= 1440 ||
         !terminated(settings.origin) || !terminated(settings.deviceId) || !terminated(settings.token) ||

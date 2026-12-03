@@ -578,11 +578,15 @@ void tryRefresh(const Measurements& sample) {
 }
 
 void configureDevice() {
+    if (settingsLoad != vistink::SettingsLoad::loaded) {
+        Serial1.println("Device registration required before Wi-Fi setup");
+        return;
+    }
     if (measure().battery.critical) {
         Serial1.println("Setup deferred due to critical battery voltage");
         return;
     }
-    const auto result = vistink::runSetupPortal(
+    const auto result = vistink::runSetupPortal(deviceSettings,
         [](const char* ssid, const char* password) {
             const SetupPrompt prompt{ssid, password};
             return drawPanel(nullptr, nullptr, &prompt);
@@ -658,6 +662,7 @@ void setup() {
     }
     if (!operating) {
         checkWifi();
+        if (settingsLoad == vistink::SettingsLoad::absent) Serial1.println("Device registration required");
         Serial1.println("USB diagnostics. Hold the middle button to enter maintenance.");
         Serial1.println("Send p for the color pattern or f to check a frame.");
         return;
@@ -710,6 +715,9 @@ void loop() {
         if (command == 'p' && (!operating || !measure().battery.critical)) showPattern();
         if (command == 'f') tryRefresh(measure());
         if (command == 'u') tryOta();
+        if (command == 'c' && (!operating || inMaintenance()) && vistink::provisionDeviceOverUsb()) {
+            loadRuntimeSettings();
+        }
     }
     if (operating && static_cast<int32_t>(millis() - stayAwakeUntil) >= 0) sleepUntilNextCheck();
     delay(20);
