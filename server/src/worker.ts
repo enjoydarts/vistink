@@ -112,12 +112,13 @@ export default {
                   expirationTtl: 172_800,
                 }),
             },
-            recordLogoCounts: (offered, normalized) =>
+            recordLogoCounts: (offered, normalized, outcomes) =>
               console.info(
                 JSON.stringify({
                   event: "cycrio_logo_refresh",
                   offered,
                   normalized,
+                  outcomes,
                 }),
               ),
             normalizeLogo: (body, type, signal) => {

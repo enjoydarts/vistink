@@ -6,6 +6,7 @@ import { ProviderResponseError, type FetchJson } from "./providers/json.ts";
 import {
   getLogo,
   type LogoCache,
+  type LogoOutcome,
   type NormalizeLogo,
 } from "./providers/logos.ts";
 import { getForecast, presentWeather } from "./providers/open-meteo.ts";
@@ -29,7 +30,11 @@ export interface LiveSources {
   cycrio?: CycrioConfig;
   logos: LogoCache;
   normalizeLogo: NormalizeLogo;
-  recordLogoCounts?(offered: number, normalized: number): void;
+  recordLogoCounts?(
+    offered: number,
+    normalized: number,
+    outcomes: Partial<Record<LogoOutcome, number>>,
+  ): void;
   fetcher?: FetchJson;
 }
 
@@ -53,7 +58,7 @@ export async function liveDashboard(
   const timestamp = now.getTime();
   const cycrio = services.cycrio;
   const signature = cycrio
-    ? await sha256("cycrio-logo-v2\n" + cycrio.origin + "\n" + cycrio.token)
+    ? await sha256("cycrio-logo-v3\n" + cycrio.origin + "\n" + cycrio.token)
     : null;
   const { home, tickets } = await services.home.reserve(
     timestamp,
@@ -73,6 +78,7 @@ export async function liveDashboard(
     tickets.cycrio && cycrio
       ? getUpcoming(cycrio, now, services.fetcher)
           .then(async (items) => {
+            const outcomes: Partial<Record<LogoOutcome, number>> = {};
             const mapped = await Promise.all(
               items.map(async ({ id, logoUrl, ...item }) => ({
                 ...item,
@@ -83,6 +89,9 @@ export async function liveDashboard(
                       services.logos,
                       services.normalizeLogo,
                       services.fetcher,
+                      (outcome) => {
+                        outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
+                      },
                     )
                   : undefined,
               })),
@@ -90,6 +99,7 @@ export async function liveDashboard(
             services.recordLogoCounts?.(
               items.filter((item) => item.logoUrl).length,
               mapped.filter((item) => item.logoPng).length,
+              outcomes,
             );
             return mapped;
           })

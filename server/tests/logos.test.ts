@@ -126,3 +126,16 @@ test("logo conversion starts with its own deadline after downloading the source"
   );
   assert.match(png ?? "", /^iVBOR/);
 });
+
+test("classifies a logo response failure without reporting its URL or response body", async () => {
+  const outcomes: unknown[] = [];
+  await getLogo(
+    url,
+    0,
+    { read: async () => null, write: async () => {} },
+    async () => pngHeader(56, 56),
+    async () => new Response("private upstream error", { status: 403 }),
+    (outcome) => outcomes.push(outcome),
+  );
+  assert.deepEqual(outcomes, ["http_403"]);
+});
