@@ -105,3 +105,24 @@ test("normalized logo is reused, revalidated with ETag and retained on a tempora
     png,
   );
 });
+
+test("logo conversion starts with its own deadline after downloading the source", async () => {
+  let fetchSignal: AbortSignal | null | undefined;
+  const png = await getLogo(
+    url,
+    0,
+    { read: async () => null, write: async () => {} },
+    async (_bytes, _type, conversionSignal) => {
+      assert.ok(fetchSignal);
+      assert.notEqual(conversionSignal, fetchSignal);
+      return pngHeader(56, 56);
+    },
+    async (_url, init) => {
+      fetchSignal = init?.signal;
+      return new Response("<svg/>", {
+        headers: { "content-type": "image/svg+xml" },
+      });
+    },
+  );
+  assert.match(png ?? "", /^iVBOR/);
+});

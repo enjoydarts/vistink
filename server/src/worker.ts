@@ -5,7 +5,7 @@ import { liveDashboard } from "./live-dashboard.ts";
 import type { FirmwareAssets } from "./ota.ts";
 import { maxLogoPngBytes, type CachedLogo } from "./providers/logos.ts";
 import { frameApp } from "./routes/frame.ts";
-import { renderCloudFrame, renderCloudLogo } from "./render/browser-run.ts";
+import { cloudRenderer } from "./render/browser-run.ts";
 import { height, width } from "./render/dashboard.ts";
 import { readTelemetrySteps } from "./render/telemetry-view.ts";
 import { kvFrames } from "./storage/frames.ts";
@@ -49,8 +49,10 @@ async function requestRenderer(
 export default {
   fetch(request: Request, env: WorkerEnv) {
     const mode = env.VISTINK_DATA_MODE;
-    const browser = env.VISTINK_BROWSER;
     const deadline = AbortSignal.timeout(15_000);
+    const browser = env.VISTINK_BROWSER
+      ? cloudRenderer(env.VISTINK_BROWSER, deadline)
+      : undefined;
     const withinDeadline = (signal?: AbortSignal | null) =>
       signal ? AbortSignal.any([deadline, signal]) : deadline;
     const home =
@@ -63,7 +65,7 @@ export default {
         env.VISTINK_ACCESS_ISSUER ?? "",
         env.VISTINK_ACCESS_AUDIENCE ?? "",
       );
-    return frameApp.fetch(request, {
+    const response = frameApp.fetch(request, {
       deviceTokens:
         mode === "fixture" || home
           ? env.VISTINK_DEVICE_TOKEN_SHA256S
@@ -110,10 +112,18 @@ export default {
                   expirationTtl: 172_800,
                 }),
             },
+            recordLogoCounts: (offered, normalized) =>
+              console.info(
+                JSON.stringify({
+                  event: "cycrio_logo_refresh",
+                  offered,
+                  normalized,
+                }),
+              ),
             normalizeLogo: (body, type, signal) => {
               const deadline = withinDeadline(signal);
               return browser
-                ? renderCloudLogo(browser, body, type, deadline)
+                ? browser.renderLogo(body, type, deadline)
                 : requestRenderer(
                     env,
                     "logo",
@@ -141,7 +151,7 @@ export default {
           : undefined,
       render: (html) =>
         browser
-          ? renderCloudFrame(browser, html, deadline)
+          ? browser.renderFrame(html)
           : requestRenderer(
               env,
               "render",
@@ -152,5 +162,6 @@ export default {
               deadline,
             ),
     });
+    return Promise.resolve(response).finally(() => browser?.close());
   },
 };

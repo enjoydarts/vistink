@@ -29,6 +29,7 @@ export interface LiveSources {
   cycrio?: CycrioConfig;
   logos: LogoCache;
   normalizeLogo: NormalizeLogo;
+  recordLogoCounts?(offered: number, normalized: number): void;
   fetcher?: FetchJson;
 }
 
@@ -52,7 +53,7 @@ export async function liveDashboard(
   const timestamp = now.getTime();
   const cycrio = services.cycrio;
   const signature = cycrio
-    ? await sha256(cycrio.origin + "\n" + cycrio.token)
+    ? await sha256("cycrio-logo-v2\n" + cycrio.origin + "\n" + cycrio.token)
     : null;
   const { home, tickets } = await services.home.reserve(
     timestamp,
@@ -71,8 +72,8 @@ export async function liveDashboard(
     tickets.fx ? getUsdJpy(services.fetcher).catch(() => undefined) : undefined,
     tickets.cycrio && cycrio
       ? getUpcoming(cycrio, now, services.fetcher)
-          .then((items) =>
-            Promise.all(
+          .then(async (items) => {
+            const mapped = await Promise.all(
               items.map(async ({ id, logoUrl, ...item }) => ({
                 ...item,
                 logoPng: logoUrl
@@ -85,8 +86,13 @@ export async function liveDashboard(
                     )
                   : undefined,
               })),
-            ),
-          )
+            );
+            services.recordLogoCounts?.(
+              items.filter((item) => item.logoUrl).length,
+              mapped.filter((item) => item.logoPng).length,
+            );
+            return mapped;
+          })
           .catch((error) =>
             error instanceof ProviderResponseError &&
             (error.status === 401 || error.status === 403)

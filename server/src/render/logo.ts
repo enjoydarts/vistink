@@ -9,7 +9,9 @@ export async function rasterizeLogo(
   browser: RasterBrowser,
   bytes: Uint8Array,
   media: LogoMedia,
+  signal?: AbortSignal,
 ): Promise<Buffer | null> {
+  signal?.throwIfAborted();
   if (bytes.length === 0 || bytes.length > maxLogoSourceBytes) return null;
   if (media === "image/png") {
     const dimensions = pngDimensions(bytes);
@@ -20,7 +22,11 @@ export async function rasterizeLogo(
     javaScriptEnabled: false,
     serviceWorkers: "block",
   });
+  let closing: Promise<void> | undefined;
+  const close = () => (closing ??= context.close().catch(() => {}));
+  signal?.addEventListener("abort", close, { once: true });
   try {
+    signal?.throwIfAborted();
     const page = await context.newPage();
     await page.route("**/*", (route) => route.abort());
     await page.setContent(
@@ -148,10 +154,12 @@ export async function rasterizeLogo(
       },
       { media, base64 },
     );
+    signal?.throwIfAborted();
     return result ? Buffer.from(result, "base64") : null;
   } catch {
     return null;
   } finally {
-    await context.close();
+    signal?.removeEventListener("abort", close);
+    await close();
   }
 }

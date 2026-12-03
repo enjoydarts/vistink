@@ -100,7 +100,9 @@ export async function getLogo(
       if (!dimensions || dimensions.width > 1024 || dimensions.height > 1024)
         return previous?.png;
     }
-    const png = await normalize(input, media, signal);
+    const conversionDeadline = AbortSignal.timeout(5000);
+    const png = await normalize(input, media, conversionDeadline);
+    conversionDeadline.throwIfAborted();
     const dimensions = pngDimensions(png);
     if (
       !dimensions ||
