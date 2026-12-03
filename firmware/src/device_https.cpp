@@ -1,6 +1,7 @@
 #include "device_https.h"
 #include "device_settings.h"
 #include "firmware_version.h"
+#include "operation_timeouts.h"
 
 #include <esp_sntp.h>
 #include <time.h>
@@ -19,7 +20,7 @@ bool synchronizeTime(const char* server) {
     sntp_set_sync_status(SNTP_SYNC_STATUS_RESET);
     configTime(0, 0, server);
     const uint32_t started = millis();
-    while (millis() - started < 10000) {
+    while (millis() - started < kSntpTimeoutMs) {
         if (sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED && time(nullptr) >= 1704067200) {
             synchronized = true;
             break;
@@ -52,15 +53,15 @@ bool DeviceHttps::request(const FrameEndpoint& endpoint, const char* suffix, uin
                                 json ? "POST" : "GET", endpoint.id, suffix, endpoint.origin + 8, content, endpoint.token);
     if (length < 0 || static_cast<size_t>(length) >= sizeof(headers)) return false;
     connection_.setCACert(endpoint.ca);
-    connection_.setHandshakeTimeout(8);
-    if (!connection_.connect(origin.host, origin.port, 5000)) return false;
+    connection_.setHandshakeTimeout(kTlsHandshakeTimeoutSeconds);
+    if (!connection_.connect(origin.host, origin.port, kTcpTimeoutMs)) return false;
     timeout_ = timeout;
     started_ = lastRead_ = millis();
     return write(headers, length) && (!json || write(json->c_str(), json->length()));
 }
 
 bool DeviceHttps::expired() const {
-    return millis() - started_ >= timeout_ || millis() - lastRead_ >= 20000;
+    return millis() - started_ >= timeout_ || millis() - lastRead_ >= kHttpIdleTimeoutMs;
 }
 
 bool DeviceHttps::write(const char* bytes, size_t size) {

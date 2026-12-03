@@ -54,6 +54,15 @@ jobs:
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror -Ifirmware/include firmware/test/power_policy_test.cpp -o /tmp/vistink-power-policy-tests
           /tmp/vistink-power-policy-tests
+      - name: Check default and custom operation timeouts on the host
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -Ifirmware/include -fsyntax-only firmware/test/operation_timeouts_test.cpp
+          c++ -std=c++17 -Wall -Wextra -Werror -Ifirmware/include -fsyntax-only firmware/test/operation_timeouts_test.cpp \
+            -DVISTINK_TEST_CUSTOM_TIMEOUTS -DVISTINK_WIFI_TIMEOUT_SECONDS=18 -DVISTINK_SNTP_TIMEOUT_SECONDS=9 \
+            -DVISTINK_TCP_TIMEOUT_SECONDS=6 -DVISTINK_TLS_HANDSHAKE_TIMEOUT_SECONDS=9 \
+            -DVISTINK_HTTP_IDLE_TIMEOUT_SECONDS=21 -DVISTINK_FRAME_TIMEOUT_SECONDS=26 \
+            -DVISTINK_OTA_MANIFEST_TIMEOUT_SECONDS=27 -DVISTINK_OTA_IMAGE_TIMEOUT_SECONDS=130 \
+            -DVISTINK_PANEL_BUSY_TIMEOUT_SECONDS=95
       - name: Check device settings and station priority on the host
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror -Ifirmware/include firmware/test/device_settings_test.cpp -o /tmp/vistink-device-settings-tests

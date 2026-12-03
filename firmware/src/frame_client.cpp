@@ -1,6 +1,7 @@
 #include "frame_client.h"
 #include "device_settings.h"
 #include "firmware_version.h"
+#include "operation_timeouts.h"
 
 #include <ArduinoJson.h>
 #include <WiFi.h>
@@ -59,7 +60,7 @@ FrameDownload downloadFrame(const FrameEndpoint& endpoint, const IndoorReading* 
     String body;
     if (!makeTelemetry(body, indoor, batteryMillivolts, batteryPercent, lastDrawn)) return result;
     DeviceHttps connection;
-    if (!connection.request(endpoint, "frame", 25000, &body)) return result;
+    if (!connection.request(endpoint, "frame", kFrameTimeoutMs, &body)) return result;
     FrameHttpReader<DeviceHttps&> reader(connection);
     const auto response = reader.readHeaders(lastDrawn != nullptr);
     if (response.status == HttpFrameStatus::unchanged) {

@@ -15,6 +15,7 @@
 #include "device_settings.h"
 #include "firmware_version.h"
 #include "frame_client.h"
+#include "operation_timeouts.h"
 #include "ota_client.h"
 #include "ota_prompt_bitmap.h"
 #include "power_policy.h"
@@ -59,10 +60,8 @@ constexpr gpio_num_t kRightButton = GPIO_NUM_3;
 constexpr uint64_t kButtonWakeMask = 1ULL << kMiddleButton;
 constexpr uint32_t kExpectedFlashSize = 32U * 1024U * 1024U;
 constexpr uint32_t kExpectedPsramSize = 8U * 1024U * 1024U;
-constexpr uint64_t kPanelDiagnosticTimeoutUs = 120ULL * 1000 * 1000;
 constexpr uint32_t kPanelMinimumGapMs = 60000;
 constexpr uint32_t kPanelMinimumBusyUs = 5U * 1000U * 1000U;
-constexpr uint32_t kPanelBusyTimeoutUs = 90U * 1000U * 1000U;
 constexpr uint8_t kPanelBusy = 13;
 constexpr int kPanelPageRows = 40;
 constexpr char kFramePendingKey[] = "frame_pending";
@@ -207,7 +206,7 @@ bool connectWifi() {
         return false;
     }
     const uint32_t start = millis();
-    constexpr uint32_t totalMs = 20000;
+    constexpr uint32_t totalMs = vistink::kWifiTimeoutMs;
     WiFi.persistent(false);
     if (!WiFi.mode(WIFI_STA)) return false;
     WiFi.setAutoReconnect(false);
@@ -280,7 +279,7 @@ void IRAM_ATTR recordPanelBusy(void* data) {
         cycle.low = true;
     } else if (cycle.low) {
         const uint32_t duration = now - cycle.startedAt;
-        if (duration >= kPanelMinimumBusyUs && duration < kPanelBusyTimeoutUs) cycle.completed = true;
+        if (duration >= kPanelMinimumBusyUs && duration < vistink::kPanelBusyTimeoutUs) cycle.completed = true;
         cycle.low = false;
     }
 }
@@ -288,7 +287,7 @@ void IRAM_ATTR recordPanelBusy(void* data) {
 class E1002Panel : public GxEPD2_730c_GDEP073E01 {
 public:
     E1002Panel() : GxEPD2_730c_GDEP073E01(10, 11, 12, kPanelBusy) {
-        _busy_timeout = kPanelBusyTimeoutUs;
+        _busy_timeout = vistink::kPanelBusyTimeoutUs;
     }
 
     using GxEPD2_730c_GDEP073E01::refresh;
@@ -414,7 +413,7 @@ bool drawPanel(PanelImage image, const uint8_t* payload = nullptr,
     if (!preferences.begin(vistink::kSettingsNamespace, false) ||
         preferences.putBool(kFramePendingKey, true) != 1 ||
         (image == PanelImage::ota && preferences.putBool(kOtaPromptKey, true) != 1) ||
-        esp_timer_start_once(timeout, kPanelDiagnosticTimeoutUs) != ESP_OK) {
+        esp_timer_start_once(timeout, vistink::kPanelWatchdogTimeoutUs) != ESP_OK) {
         esp_timer_delete(timeout);
         return false;
     }

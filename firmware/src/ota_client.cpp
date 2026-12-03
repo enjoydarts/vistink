@@ -1,5 +1,6 @@
 #include "ota_client.h"
 #include "firmware_version.h"
+#include "operation_timeouts.h"
 #include "ota_install.h"
 
 #include <esp_ota_ops.h>
@@ -24,7 +25,6 @@ namespace {
 constexpr char kChannel[] = VISTINK_OTA_CHANNEL;
 constexpr char kPublicKey[] = VISTINK_OTA_PUBLIC_KEY;
 constexpr size_t kImageChunk = 2048;
-constexpr uint32_t kImageTimeoutMs = 120000;
 
 bool verifyManifest(const char* data, size_t size, const uint8_t* signature, size_t signatureSize) {
     FrameDigest hash{};
@@ -42,7 +42,7 @@ bool verifyManifest(const char* data, size_t size, const uint8_t* signature, siz
 
 bool readManifest(const FrameEndpoint& endpoint, size_t capacity, OtaManifest& manifest) {
     DeviceHttps connection;
-    if (!connection.request(endpoint, "firmware/manifest", 25000)) return false;
+    if (!connection.request(endpoint, "firmware/manifest", kOtaManifestTimeoutMs)) return false;
     FrameHttpReader<DeviceHttps&> input(connection);
     char body[kMaxOtaManifest];
     size_t size = 0;
@@ -94,7 +94,7 @@ OtaInstall downloadImage(const FrameEndpoint& endpoint, const esp_partition_t* s
     char path[40];
     snprintf(path, sizeof(path), "firmware/image/%s", manifest.version);
     DeviceHttps connection;
-    if (!connection.request(endpoint, path, kImageTimeoutMs)) return OtaInstall::interrupted;
+    if (!connection.request(endpoint, path, kOtaImageTimeoutMs)) return OtaInstall::interrupted;
     FrameHttpReader<DeviceHttps&> input(connection);
     size_t length = 0;
     if (!input.readObjectHeaders("application/octet-stream", manifest.size, length) ||
