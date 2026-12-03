@@ -1,7 +1,14 @@
 import { readBounded } from "../body.ts";
 import { sha256 } from "../frame.ts";
+import {
+  logoMedia,
+  pngDimensions,
+  validRasterLogo,
+  type LogoMedia,
+} from "./logo-media.ts";
 
-export type LogoMedia = "image/svg+xml" | "image/png";
+export { pngDimensions } from "./logo-media.ts";
+export type { LogoMedia } from "./logo-media.ts";
 export const maxLogoSourceBytes = 1024 * 1024;
 export const maxLogoPngBytes = 15_000;
 
@@ -31,22 +38,6 @@ export type LogoOutcome =
   | "conversion_deadline";
 
 const day = 86_400_000;
-const signature = [
-  137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
-];
-
-export function pngDimensions(bytes: Uint8Array) {
-  if (
-    bytes.length < 24 ||
-    !signature.every((byte, index) => bytes[index] === byte)
-  )
-    return null;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const width = view.getUint32(16);
-  const height = view.getUint32(20);
-  return width && height ? { width, height } : null;
-}
-
 function approvedUrl(raw: string) {
   try {
     const url = new URL(raw);
@@ -55,10 +46,15 @@ function approvedUrl(raw: string) {
       !url.username &&
       !url.password &&
       !url.search &&
-      !url.hash &&
-      /^\/service-logos\/[a-z0-9_-]{1,100}\.(svg|png)$/.test(url.pathname)
-    )
-      return url;
+      !url.hash
+    ) {
+      const path =
+        /^\/(?:service-logos|brand\/services)\/[a-z0-9_-]{1,100}\.(svg|png|jpg|webp|ico)$/.exec(
+          url.pathname,
+        );
+      if (path)
+        return { url, expected: logoMedia[path[1] as keyof typeof logoMedia] };
+    }
   } catch {
     return null;
   }
@@ -77,8 +73,9 @@ export async function getLogo(
     report?.(outcome);
     return png;
   };
-  const url = approvedUrl(raw);
-  if (!url) return result("rejected_url");
+  const approved = approvedUrl(raw);
+  if (!approved) return result("rejected_url");
+  const { url, expected } = approved;
   const key = await sha256("cycrio-logo/v1\n" + url.toString());
   const stored = await cache.read(key).catch(() => null);
   const previous = stored && now - stored.checkedAt < 2 * day ? stored : null;
@@ -102,11 +99,11 @@ export async function getLogo(
     }
     const media = response.headers.get("content-type")?.split(";")[0].trim();
     const declared = response.headers.get("content-length");
-    const expected = url.pathname.endsWith(".svg")
-      ? "image/svg+xml"
-      : "image/png";
     if (
-      media !== expected ||
+      (media !== expected &&
+        !(
+          expected === "image/x-icon" && media === "image/vnd.microsoft.icon"
+        )) ||
       (declared !== null &&
         (!/^\d+$/.test(declared) || Number(declared) > maxLogoSourceBytes))
     ) {
@@ -115,13 +112,10 @@ export async function getLogo(
     }
     const input = await readBounded(response.body, maxLogoSourceBytes);
     if (input.length === 0) return result("invalid_source", previous?.png);
-    if (media === "image/png") {
-      const dimensions = pngDimensions(input);
-      if (!dimensions || dimensions.width > 1024 || dimensions.height > 1024)
-        return result("invalid_source", previous?.png);
-    }
+    if (expected !== "image/svg+xml" && !validRasterLogo(input, expected))
+      return result("invalid_source", previous?.png);
     conversionDeadline = AbortSignal.timeout(5000);
-    const png = await normalize(input, media, conversionDeadline);
+    const png = await normalize(input, expected, conversionDeadline);
     conversionDeadline.throwIfAborted();
     const dimensions = pngDimensions(png);
     if (

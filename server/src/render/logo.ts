@@ -1,9 +1,6 @@
 import type { RasterBrowser } from "./playwright.ts";
-import {
-  maxLogoSourceBytes,
-  pngDimensions,
-  type LogoMedia,
-} from "../providers/logos.ts";
+import { maxLogoSourceBytes } from "../providers/logos.ts";
+import { validRasterLogo, type LogoMedia } from "../providers/logo-media.ts";
 
 export async function rasterizeLogo(
   browser: RasterBrowser,
@@ -13,11 +10,7 @@ export async function rasterizeLogo(
 ): Promise<Buffer | null> {
   signal?.throwIfAborted();
   if (bytes.length === 0 || bytes.length > maxLogoSourceBytes) return null;
-  if (media === "image/png") {
-    const dimensions = pngDimensions(bytes);
-    if (!dimensions || dimensions.width > 1024 || dimensions.height > 1024)
-      return null;
-  }
+  if (media !== "image/svg+xml" && !validRasterLogo(bytes, media)) return null;
   const context = await browser.newContext({
     javaScriptEnabled: false,
     serviceWorkers: "block",

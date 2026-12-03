@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { Readable } from "node:stream";
 import { readBounded } from "../src/body.ts";
+import { isLogoMedia } from "../src/providers/logo-media.ts";
 import { maxLogoSourceBytes } from "../src/providers/logos.ts";
 import { embedDashboardFont } from "../src/render/dashboard.ts";
 import { rasterizeLogo } from "../src/render/logo.ts";
@@ -56,7 +57,7 @@ const http = createServer(
     }
 
     if (request.url === "/logo") {
-      if (media !== "image/svg+xml" && media !== "image/png") {
+      if (!isLogoMedia(media)) {
         response.writeHead(415).end();
         return;
       }

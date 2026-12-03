@@ -58,7 +58,7 @@ export async function liveDashboard(
   const timestamp = now.getTime();
   const cycrio = services.cycrio;
   const signature = cycrio
-    ? await sha256("cycrio-logo-v3\n" + cycrio.origin + "\n" + cycrio.token)
+    ? await sha256("cycrio-logo-v4\n" + cycrio.origin + "\n" + cycrio.token)
     : null;
   const { home, tickets } = await services.home.reserve(
     timestamp,
