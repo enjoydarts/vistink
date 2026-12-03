@@ -5,6 +5,127 @@
 
 using namespace vistink;
 
+namespace {
+using Action = ButtonAction;
+using Keys = UserButtons;
+
+void greenShortPressRefreshesOnce() {
+    UserButtons buttons;
+    assert(buttons.sample(0, Keys::green) == Action::none);
+    assert(buttons.sample(10, Keys::none) == Action::none);
+    assert(buttons.sample(20, Keys::green) == Action::none);
+    assert(buttons.sample(55, Keys::green) == Action::none);
+    assert(buttons.sample(70, Keys::none) == Action::none);
+    assert(buttons.sample(105, Keys::none) == Action::refresh);
+    assert(buttons.sample(145, Keys::none) == Action::none);
+}
+
+void greenWakeCanFinishBeforeBoot() {
+    UserButtons buttons;
+    buttons.resumeWake(100, Keys::green);
+    assert(buttons.sample(100, Keys::none) == Action::none);
+    assert(buttons.pending());
+    assert(buttons.sample(135, Keys::none) == Action::refresh);
+    assert(!buttons.pending());
+}
+
+void greenLongPressRequiresExistingMaintenance() {
+    UserButtons normal;
+    normal.resumeWake(100, Keys::green);
+    assert(normal.sample(1600, Keys::green) == Action::none);
+    assert(!normal.pending());
+    assert(normal.sample(1650, Keys::none) == Action::none);
+    assert(normal.sample(1685, Keys::none) == Action::none);
+
+    UserButtons startedEarly;
+    assert(startedEarly.sample(0, Keys::green) == Action::none);
+    assert(startedEarly.sample(35, Keys::green, true) == Action::none);
+    assert(startedEarly.sample(1500, Keys::green, true) == Action::none);
+
+    UserButtons expired;
+    assert(expired.sample(0, Keys::green, true) == Action::none);
+    assert(expired.sample(35, Keys::green, true) == Action::none);
+    assert(expired.sample(1500, Keys::green) == Action::none);
+
+    UserButtons inMaintenance;
+    assert(inMaintenance.sample(0, Keys::green, true) == Action::none);
+    assert(inMaintenance.sample(35, Keys::green, true) == Action::none);
+    assert(inMaintenance.sample(1500, Keys::green, true) == Action::ota);
+    assert(inMaintenance.sample(1600, Keys::green, true) == Action::none);
+    assert(inMaintenance.sample(1650, Keys::none, true) == Action::none);
+    assert(inMaintenance.sample(1685, Keys::none, true) == Action::none);
+}
+
+void navigationTapsDoNotRefresh() {
+    UserButtons buttons;
+    buttons.resumeWake(100, Keys::center);
+    assert(buttons.sample(120, Keys::none) == Action::none);
+    assert(buttons.sample(155, Keys::none) == Action::none);
+    assert(!buttons.pending());
+    assert(buttons.sample(170, Keys::left) == Action::none);
+    assert(buttons.sample(205, Keys::left) == Action::none);
+    assert(buttons.sample(2200, Keys::left) == Action::none);
+    assert(!buttons.pending());
+    assert(buttons.sample(2250, Keys::none) == Action::none);
+    assert(buttons.sample(2285, Keys::none) == Action::none);
+}
+
+void centerAloneEntersMaintenanceAcrossClockWrap() {
+    UserButtons buttons;
+    buttons.resumeWake(UINT32_MAX - 200, Keys::center);
+    assert(buttons.sample(400, Keys::center) == Action::none);
+    assert(buttons.sample(1300, Keys::center) == Action::maintenance);
+    assert(buttons.sample(1400, Keys::center, true) == Action::none);
+    assert(buttons.sample(1500, Keys::none, true) == Action::none);
+    assert(buttons.sample(1600, Keys::none, true) == Action::none);
+}
+
+void navigationChordUsesOverlapAndFiresOncePerHold() {
+    UserButtons buttons;
+    buttons.resumeWake(100, Keys::center);
+    assert(buttons.sample(120, Keys::setup) == Action::none);
+    assert(buttons.sample(155, Keys::setup) == Action::none);
+    assert(buttons.sample(1600, Keys::setup) == Action::none);
+    assert(buttons.sample(2119, Keys::setup) == Action::none);
+    assert(buttons.pending());
+    assert(buttons.sample(2120, Keys::setup) == Action::wifiSetup);
+    assert(!buttons.pending());
+    assert(buttons.sample(32000, Keys::setup) == Action::none);
+    assert(buttons.sample(33000, Keys::center) == Action::none);
+    assert(buttons.sample(33035, Keys::center) == Action::none);
+    assert(buttons.sample(35000, Keys::center) == Action::none);
+    assert(buttons.sample(35200, Keys::none) == Action::none);
+    assert(buttons.sample(35235, Keys::none) == Action::none);
+    assert(buttons.sample(36000, Keys::setup) == Action::none);
+    assert(buttons.sample(36035, Keys::setup) == Action::none);
+    assert(buttons.sample(38000, Keys::setup) == Action::wifiSetup);
+}
+
+void releasingPartOfChordDoesNotEnterMaintenance() {
+    UserButtons buttons;
+    assert(buttons.sample(10, Keys::setup) == Action::none);
+    assert(buttons.sample(45, Keys::setup) == Action::none);
+    assert(buttons.sample(1500, Keys::center) == Action::none);
+    assert(buttons.sample(1535, Keys::center) == Action::none);
+    assert(buttons.sample(3600, Keys::center) == Action::none);
+    assert(!buttons.pending());
+}
+
+void overlappingGreenAndCenterDoesNotArmOta() {
+    UserButtons buttons;
+    const auto overlapping = Keys::green | Keys::center;
+    assert(buttons.sample(0, Keys::center) == Action::none);
+    assert(buttons.sample(35, Keys::center) == Action::none);
+    assert(buttons.sample(1500, overlapping) == Action::none);
+    assert(buttons.sample(1535, overlapping) == Action::none);
+    assert(buttons.sample(1600, Keys::green, true) == Action::none);
+    assert(buttons.sample(1635, Keys::green, true) == Action::none);
+    assert(buttons.sample(3200, Keys::green, true) == Action::none);
+    assert(buttons.sample(3250, Keys::none, true) == Action::none);
+    assert(buttons.sample(3285, Keys::none, true) == Action::none);
+}
+}  // namespace
+
 int main() {
     const auto normal = estimateBattery(3780);
     assert(normal.percent == 50 && !normal.critical);
@@ -36,27 +157,18 @@ int main() {
     assert(quietMinutesRemaining(0, 1380, 360) == 360);
     assert(quietMinutesRemaining(360, 1380, 360) == 0);
     assert(quietMinutesRemaining(120, 60, 180) == 60);
+    assert(remainingTimerSleep(1000000, 90000000) == 89000000);
+    assert(remainingTimerSleep(90000001, 90000000) == 0);
+    assert(remainingTimerSleep(0, 90000000) == -1);
+    assert(remainingTimerSleep(1000000, 0) == -1);
+    assert(remainingTimerSleep(1000000, 90000000000LL) == -1);
 
-    using Action = ButtonAction;
-    UpdateButton awake;
-    assert(awake.sample(0, true) == Action::none);
-    assert(awake.sample(10, false) == Action::none);
-    assert(awake.sample(20, true) == Action::none);
-    assert(awake.sample(55, true) == Action::none);
-    assert(awake.sample(70, false) == Action::none);
-    assert(awake.sample(105, false) == Action::refresh);
-    assert(awake.sample(145, false) == Action::none);
-
-    UpdateButton wokeEarly;
-    wokeEarly.resumeWake(100);
-    assert(wokeEarly.sample(100, false) == Action::none);
-    assert(wokeEarly.sample(135, false) == Action::refresh);
-
-    UpdateButton held;
-    held.resumeWake(UINT32_MAX - 200);
-    assert(held.sample(400, true) == Action::none);
-    assert(held.sample(1300, true) == Action::maintenance);
-    assert(held.sample(1400, true) == Action::none);
-    assert(held.sample(1500, false) == Action::none);
-    assert(held.sample(1600, false) == Action::none);
+    greenShortPressRefreshesOnce();
+    greenWakeCanFinishBeforeBoot();
+    greenLongPressRequiresExistingMaintenance();
+    navigationTapsDoNotRefresh();
+    centerAloneEntersMaintenanceAcrossClockWrap();
+    navigationChordUsesOverlapAndFiresOncePerHold();
+    releasingPartOfChordDoesNotEnterMaintenance();
+    overlappingGreenAndCenterDoesNotArmOta();
 }

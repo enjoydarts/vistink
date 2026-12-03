@@ -10,6 +10,7 @@
 #include <esp_timer.h>
 #include <esp_wifi.h>
 #include <esp32s3/spiram.h>
+#include <sys/time.h>
 #include <time.h>
 
 #include "device_settings.h"
@@ -55,9 +56,12 @@ constexpr uint8_t kSht4xAddress = 0x44;
 constexpr uint8_t kSht4xHighPrecision = 0xFD;
 constexpr uint8_t kBatteryAdc = 1;
 constexpr uint8_t kBatteryEnable = 21;
-constexpr gpio_num_t kMiddleButton = GPIO_NUM_4;
-constexpr gpio_num_t kRightButton = GPIO_NUM_3;
-constexpr uint64_t kButtonWakeMask = 1ULL << kMiddleButton;
+constexpr gpio_num_t kGreenButton = GPIO_NUM_3;
+constexpr gpio_num_t kCenterButton = GPIO_NUM_4;
+constexpr gpio_num_t kLeftButton = GPIO_NUM_5;
+constexpr uint64_t kGreenWakeBit = 1ULL << kGreenButton;
+constexpr uint64_t kCenterWakeBit = 1ULL << kCenterButton;
+constexpr uint32_t kMaxWakeGestureMs = 4000;
 constexpr uint32_t kExpectedFlashSize = 32U * 1024U * 1024U;
 constexpr uint32_t kExpectedPsramSize = 8U * 1024U * 1024U;
 constexpr uint32_t kPanelMinimumGapMs = 60000;
@@ -68,7 +72,7 @@ constexpr char kFramePendingKey[] = "frame_pending";
 constexpr char kFrameHashKey[] = "frame_sha256";
 constexpr char kOtaPromptKey[] = "ota_prompt";
 constexpr time_t kMinimumUtc = 1704067200;
-constexpr uint32_t kWakeStateTag = 0x56495302;
+constexpr uint32_t kWakeStateTag = 0x56495303;
 
 struct RetainedWakeState {
     uint32_t tag;
@@ -76,6 +80,7 @@ struct RetainedWakeState {
     uint8_t failures;
     bool panelInProgress;
     bool restoreSetupScreen;
+    int64_t timerDeadlineUs;
 };
 
 RTC_NOINIT_ATTR RetainedWakeState wakeState;
@@ -111,9 +116,16 @@ bool panelRefreshed = false;
 uint32_t lastPanelRefresh = 0;
 bool operating = false;
 uint32_t stayAwakeUntil = 0;
-vistink::UpdateButton middleButton;
-vistink::UpdateButton rightButton;
+uint32_t retrySleepAt = 0;
+vistink::UserButtons buttons;
 vistink::BatteryEstimate latestBattery{-1, false};
+
+uint8_t readButtons() {
+    using Keys = vistink::UserButtons;
+    return (digitalRead(kGreenButton) == LOW ? Keys::green : Keys::none) |
+           (digitalRead(kCenterButton) == LOW ? Keys::center : Keys::none) |
+           (digitalRead(kLeftButton) == LOW ? Keys::left : Keys::none);
+}
 
 vistink::FrameEndpoint frameEndpoint() {
     if (settingsLoad == vistink::SettingsLoad::loaded) {
@@ -517,22 +529,34 @@ uint16_t quietRemaining() {
     return vistink::quietMinutesRemaining(minute, deviceSettings.quietStart, deviceSettings.quietEnd);
 }
 
+int64_t wallClockUs() {
+    timeval now{};
+    if (gettimeofday(&now, nullptr) != 0) return 0;
+    return static_cast<int64_t>(now.tv_sec) * 1000000 + now.tv_usec;
+}
+
 void sleepFor(uint64_t microseconds) {
     // This code runs only outside configuration and maintenance work.
     WiFi.mode(WIFI_OFF);
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
     if (esp_sleep_enable_timer_wakeup(microseconds) != ESP_OK) {
         Serial1.println("Timer wake configuration failed");
-        stayAwakeUntil = millis() + 5000;
+        retrySleepAt = millis() + 5000;
         return;
     }
-    // EXT1 senses a level. A switch held low at sleep would immediately wake us.
-    if (!latestBattery.critical && digitalRead(kMiddleButton) == HIGH) {
-        if (esp_sleep_enable_ext1_wakeup(kButtonWakeMask, ESP_EXT1_WAKEUP_ANY_LOW) != ESP_OK) {
-            Serial1.println("Button wake configuration failed");
-        }
-    }
     Serial1.flush();
+    uint64_t wakeMask = 0;
+    if (!latestBattery.critical) {
+        // EXT1 is level-triggered. Keep each switch armed only while it is released.
+        if (digitalRead(kGreenButton) == HIGH) wakeMask |= kGreenWakeBit;
+        if (digitalRead(kCenterButton) == HIGH) wakeMask |= kCenterWakeBit;
+    }
+    if (wakeMask && esp_sleep_enable_ext1_wakeup(wakeMask, ESP_EXT1_WAKEUP_ANY_LOW) != ESP_OK) {
+        Serial1.println("Button wake configuration failed");
+        Serial1.flush();
+    }
+    const int64_t now = wallClockUs();
+    wakeState.timerDeadlineUs = now > 0 ? now + static_cast<int64_t>(microseconds) : 0;
     esp_deep_sleep_start();
 }
 
@@ -548,13 +572,17 @@ void sleepUntilNextCheck() {
 
 void startMaintenance() {
     stayAwakeUntil = millis() + vistink::kMaintenanceSeconds * 1000UL;
-    Serial1.println("Maintenance mode for 10 minutes. Hold the middle button again for Wi-Fi setup.");
+    Serial1.println("Maintenance mode for 10 minutes.");
     Serial1.println("Send p for the color pattern or f to check a frame.");
-    Serial1.println("Hold the right button to check a signed firmware update.");
+    Serial1.println("Hold the green button to check a signed firmware update.");
 }
 
 bool inMaintenance() {
     return stayAwakeUntil && static_cast<int32_t>(stayAwakeUntil - millis()) > 0;
+}
+
+vistink::ButtonAction sampleButtons() {
+    return buttons.sample(millis(), readButtons(), inMaintenance());
 }
 
 bool otaPower(bool fresh) {
@@ -633,8 +661,7 @@ void configureDevice() {
             return drawPanel(PanelImage::setup, nullptr, nullptr, &prompt);
         },
         []() {
-            return middleButton.sample(millis(), digitalRead(kMiddleButton) == LOW) ==
-                   vistink::ButtonAction::maintenance;
+            return sampleButtons() == vistink::ButtonAction::wifiSetup;
         });
     if (result == vistink::SetupResult::unavailable) {
         Serial1.println("Setup could not start");
@@ -675,16 +702,23 @@ void setup() {
     const auto wakeCause = esp_sleep_get_wakeup_cause();
     const auto resetReason = esp_reset_reason();
     if (wakeState.tag != kWakeStateTag || resetReason == ESP_RST_POWERON || resetReason == ESP_RST_BROWNOUT) {
-        wakeState = {kWakeStateTag, 0, 0, false, false};
+        wakeState = {kWakeStateTag, 0, 0, false, false, 0};
     }
     const bool interruptedPanel = wakeState.panelInProgress;
     wakeState.panelInProgress = false;
-    const bool buttonWake = wakeCause == ESP_SLEEP_WAKEUP_EXT1 &&
-                            (esp_sleep_get_ext1_wakeup_status() & kButtonWakeMask);
-    rtc_gpio_deinit(kMiddleButton);
-    pinMode(kMiddleButton, INPUT);
-    pinMode(kRightButton, INPUT);
-    if (buttonWake) middleButton.resumeWake(millis());
+    const uint64_t wakeStatus = wakeCause == ESP_SLEEP_WAKEUP_EXT1 ? esp_sleep_get_ext1_wakeup_status() : 0;
+    using Keys = vistink::UserButtons;
+    const uint8_t wakeKeys = (wakeStatus & kGreenWakeBit ? Keys::green : Keys::none) |
+                             (wakeStatus & kCenterWakeBit ? Keys::center : Keys::none);
+    rtc_gpio_deinit(kGreenButton);
+    rtc_gpio_deinit(kCenterButton);
+    pinMode(kGreenButton, INPUT);
+    pinMode(kCenterButton, INPUT);
+    pinMode(kLeftButton, INPUT);
+    const uint8_t startupKeys = readButtons();
+    const uint32_t started = millis();
+    if (wakeKeys) buttons.resumeWake(started, wakeKeys);
+    buttons.sample(started, startupKeys);
 
     const Measurements sample = measure();
     Serial1.begin(115200, SERIAL_8N1, kSerialRx, kSerialTx);
@@ -704,7 +738,7 @@ void setup() {
     if (!operating) {
         checkWifi();
         if (settingsLoad == vistink::SettingsLoad::absent) Serial1.println("Device registration required");
-        Serial1.println("USB diagnostics. Hold the middle button to enter maintenance.");
+        Serial1.println("USB diagnostics. Hold the center button to enter maintenance.");
         Serial1.println("Send p for the color pattern or f to check a frame.");
         return;
     }
@@ -724,37 +758,48 @@ void setup() {
         return;
     }
 
-    const bool restoreSetupScreen = wakeState.restoreSetupScreen;
-    wakeState.restoreSetupScreen = false;
-    if (buttonWake || digitalRead(kMiddleButton) == LOW) {
-        const uint32_t started = millis();
-        while (millis() - started < 2000) {
-            const auto action = middleButton.sample(millis(), digitalRead(kMiddleButton) == LOW);
-            if (action == vistink::ButtonAction::maintenance) {
-                startMaintenance();
-                return;
-            }
-            if (action == vistink::ButtonAction::refresh) {
-                tryRefresh(sample);
-                sleepUntilNextCheck();
-                return;
-            }
+    using Action = vistink::ButtonAction;
+    auto action = Action::none;
+    if (wakeKeys || (startupKeys & (Keys::green | Keys::center))) {
+        do {
+            action = sampleButtons();
+            if (action != Action::none || !buttons.pending()) break;
             delay(10);
+        } while (millis() - started < kMaxWakeGestureMs);
+
+        if (action == Action::maintenance) {
+            startMaintenance();
+            return;
+        }
+        if (action == Action::wifiSetup) configureDevice();
+        if (wakeKeys && action != Action::refresh) {
+            // A button wake without a refresh request leaves the previous timer in effect.
+            const int64_t remaining = vistink::remainingTimerSleep(wallClockUs(), wakeState.timerDeadlineUs);
+            if (remaining != 0) {
+                if (remaining > 0) sleepFor(static_cast<uint64_t>(remaining));
+                else sleepUntilNextCheck();
+                return;
+            }
         }
     }
-    if (restoreSetupScreen || !quietRemaining()) tryRefresh(sample);
+    const bool restoreSetupScreen = wakeState.restoreSetupScreen;
+    wakeState.restoreSetupScreen = false;
+    if (action == Action::refresh || restoreSetupScreen || !quietRemaining()) tryRefresh(sample);
     sleepUntilNextCheck();
 }
 
 void loop() {
-    const auto action = middleButton.sample(millis(), digitalRead(kMiddleButton) == LOW);
-    if (action == vistink::ButtonAction::refresh) tryRefresh(measure());
-    if (action == vistink::ButtonAction::maintenance && !latestBattery.critical) {
-        if (inMaintenance()) configureDevice();
-        else startMaintenance();
+    using Action = vistink::ButtonAction;
+    switch (sampleButtons()) {
+        case Action::none: break;
+        case Action::refresh: tryRefresh(measure()); break;
+        case Action::maintenance:
+            if (!latestBattery.critical && !inMaintenance()) startMaintenance();
+            break;
+        case Action::wifiSetup: configureDevice(); break;
+        case Action::ota: tryOta(); break;
     }
 
-    if (rightButton.sample(millis(), digitalRead(kRightButton) == LOW) == vistink::ButtonAction::maintenance) tryOta();
     if (Serial1.available()) {
         const int command = Serial1.read();
         if (command == 'p' && (!operating || !measure().battery.critical)) showPattern();
@@ -764,6 +809,9 @@ void loop() {
             loadRuntimeSettings();
         }
     }
-    if (operating && static_cast<int32_t>(millis() - stayAwakeUntil) >= 0) sleepUntilNextCheck();
+    if (operating && !inMaintenance() && !buttons.pending() &&
+        (!retrySleepAt || static_cast<int32_t>(millis() - retrySleepAt) >= 0)) {
+        sleepUntilNextCheck();
+    }
     delay(20);
 }

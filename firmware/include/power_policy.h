@@ -75,45 +75,78 @@ inline uint16_t nextWakeMinutes(uint16_t interval, uint8_t failures, BatteryEsti
     return std::max(minutes, quietRemaining);
 }
 
-enum class ButtonAction { none, refresh, maintenance };
+// Zero means that the timer is due. A negative result means its deadline cannot be used.
+inline int64_t remainingTimerSleep(int64_t now, int64_t deadline) {
+    constexpr int64_t maxSleepUs = 24LL * 60 * 60 * 1000000;
+    if (now <= 0 || deadline <= 0 || deadline - now > maxSleepUs) return -1;
+    return std::max<int64_t>(0, deadline - now);
+}
 
-class UpdateButton {
+enum class ButtonAction { none, refresh, maintenance, wifiSetup, ota };
+
+class UserButtons {
 public:
-    void resumeWake(uint32_t now) {
-        raw_ = pressed_ = true;
-        heldEvent_ = false;
+    enum Keys : uint8_t { none = 0, left = 1, center = 2, green = 4, setup = left | center };
+
+    void resumeWake(uint32_t now, uint8_t wakeKeys) {
+        raw_ = stable_ = wakeKeys;
         changedAt_ = pressedAt_ = now;
     }
 
-    ButtonAction sample(uint32_t now, bool pressed) {
-        constexpr uint32_t debounceMs = 35;
-        constexpr uint32_t holdMs = 1500;
-        if (pressed != raw_) {
-            raw_ = pressed;
+    ButtonAction sample(uint32_t now, uint8_t keys, bool maintenance = false) {
+        if (keys != raw_) {
+            raw_ = keys;
             changedAt_ = now;
+            greenStartedInMaintenance_ = raw_ == green && maintenance;
         }
-        if (pressed_ != raw_ && now - changedAt_ >= debounceMs) {
-            pressed_ = raw_;
-            if (pressed_) {
-                pressedAt_ = changedAt_;
-                heldEvent_ = false;
-            } else if (!heldEvent_) {
-                return changedAt_ - pressedAt_ >= holdMs ? ButtonAction::maintenance : ButtonAction::refresh;
+        if (stable_ != raw_ && now - changedAt_ >= kDebounceMs) {
+            const uint8_t previous = stable_;
+            stable_ = raw_;
+            if (stable_ == none) {
+                const bool refresh = previous == green && !consumed_ && changedAt_ - pressedAt_ < kHoldMs;
+                consumed_ = false;
+                return refresh ? ButtonAction::refresh : ButtonAction::none;
             }
+            // The two navigation buttons can overlap in either order. Once a
+            // combination breaks, wait for all keys to be released.
+            if (previous != none && !(stable_ == setup && (previous == left || previous == center))) {
+                consumed_ = true;
+            }
+            pressedAt_ = changedAt_;
+            otaAllowed_ = greenStartedInMaintenance_;
         }
-        if (pressed_ && raw_ && !heldEvent_ && now - pressedAt_ >= holdMs) {
-            heldEvent_ = true;
+        if (stable_ != raw_ || consumed_) return ButtonAction::none;
+        const uint32_t heldMs = now - pressedAt_;
+        if (stable_ == setup && heldMs >= kSetupHoldMs) {
+            consumed_ = true;
+            return ButtonAction::wifiSetup;
+        }
+        if (stable_ == center && heldMs >= kHoldMs) {
+            consumed_ = true;
             return ButtonAction::maintenance;
+        }
+        if (stable_ == green && heldMs >= kHoldMs) {
+            consumed_ = true;
+            if (otaAllowed_ && maintenance) return ButtonAction::ota;
         }
         return ButtonAction::none;
     }
 
+    bool pending() const {
+        return stable_ != raw_ || (!consumed_ && (stable_ == green || stable_ == center || stable_ == setup));
+    }
+
 private:
+    static constexpr uint32_t kDebounceMs = 35;
+    static constexpr uint32_t kHoldMs = 1500;
+    static constexpr uint32_t kSetupHoldMs = 2000;
     uint32_t changedAt_ = 0;
     uint32_t pressedAt_ = 0;
-    bool raw_ = false;
-    bool pressed_ = false;
-    bool heldEvent_ = false;
+    uint8_t raw_ = none;
+    uint8_t stable_ = none;
+    bool consumed_ = false;
+    bool greenStartedInMaintenance_ = false;
+    bool otaAllowed_ = false;
 };
 
 }  // namespace vistink
