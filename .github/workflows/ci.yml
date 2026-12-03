@@ -63,6 +63,8 @@ jobs:
           c++ -std=c++17 -Wall -Wextra -Werror -Ifirmware/include firmware/test/ota_test.cpp -o /tmp/vistink-ota-tests
           /tmp/vistink-ota-tests
       - run: python3 firmware/test/check_partitions.py
+      - name: Check the operating trial's serial log filter
+        run: PYTHONDONTWRITEBYTECODE=1 python3 firmware/test/observe_test.py
       - name: Build E1002 firmware
         run: |
           python3 -m venv /tmp/vistink-pio
