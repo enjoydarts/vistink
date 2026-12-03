@@ -54,14 +54,15 @@ h1 { font-size: 25px; white-space: nowrap; }
 .weather-status, .sub-status { font-size: 12px; font-weight: 400; }
 .extrema { display: flex; justify-content: space-between; padding-right: 46px; font-size: 21px; font-weight: 700; white-space: nowrap; }
 .details { margin-top: 10px; font-size: 12px; white-space: nowrap; }
-.metrics { position: absolute; top: 16px; left: 530px; width: 230px; height: 114px; border-left: 1px solid; padding: 8px 0 0 19px; }
-.indoor { display: grid; grid-template-columns: 1fr 80px; font-size: 14px; }
-.indoor strong { display: block; font-size: 29px; }
+.metrics { position: absolute; top: 16px; left: 530px; width: 230px; height: 121px; border-left: 1px solid; padding: 8px 0 0 19px; }
+.indoor { display: grid; grid-template-columns: 1fr 80px; font-size: 14px; line-height: 19px; }
+.indoor strong { display: block; font-size: 29px; line-height: 35px; }
 .indoor div:last-child strong { text-align: right; }
-.fx { margin-top: 5px; display: flex; justify-content: space-between; align-items: baseline; gap: 4px; font-size: 14px; white-space: nowrap; }
-.fx strong { font-size: 26px; }
-.fx small { font-size: 10px; }
-.fx-reference { position: absolute; right: 0; top: 102px; font-size: 9px; }
+.fx { margin-top: 7px; white-space: nowrap; }
+.fx-rate, .fx-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.fx-rate { font-size: 16px; line-height: 22px; }
+.fx-rate strong { font-size: 28px; line-height: 32px; }
+.fx-meta { margin-top: 2px; font-size: 14px; line-height: 18px; }
 .weather-source { position: absolute; right: 0; top: 0; font-size: 8px; }
 .forecast { top: 190px; height: 107px; border-top: 1px solid; border-bottom: 2px solid; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); padding: 13px 0 14px; }
 .day { text-align: center; display: grid; grid-template-rows: 16px 42px 23px; place-items: center; }
@@ -202,6 +203,8 @@ export function dashboardHtml(
   const today = dateKey.format(timestamp);
   const weather = sectionItems(data.weather);
   const fx = sectionItems(data.fx);
+  const fxDate = fx?.observedAt;
+  const fxStatus = statuses[data.fx.status];
   const renewals = sectionItems(data.renewals);
   const outside = measure(weather?.outside, "°");
   const location = escape(data.location ?? "未設定");
@@ -236,8 +239,11 @@ ${weatherIcon(weather?.icon ?? "unknown")}
 <p class="extrema"><span class="red">最高 ${measure(weather?.high, "°")}</span><span class="blue">最低 ${measure(weather?.low, "°")}</span></p>
 <p class="details">降水確率（${weather?.source ? "現在の時間帯" : "次の1h"}） ${measure(weather?.rainChance, "%")}　風速 ${measure(weather?.wind, "m/s", 1)}</p></div>
 <div class="metrics"><div class="indoor"><div>室温<strong>${measure(data.inside.temperature, "°C", 1)}</strong></div><div>湿度<strong>${measure(data.inside.humidity, "%")}</strong></div></div>
-<div class="fx"><span>USD/JPY <small>${statuses[data.fx.status] || "日次基準値"}</small></span><strong>${measure(fx?.rate, "", 2)}</strong></div>
-${fx?.observedAt ? `<span class="fx-reference">基準日 ${escape(fx.observedAt.slice(5).replace("-", "/"))}</span>` : ""}</div></section>
+<div class="fx">
+<p class="fx-rate"><span>USD/JPY</span><strong>${measure(fx?.rate, "", 2)}</strong></p>
+<p class="fx-meta">${fxDate ? `<time datetime="${escape(fxDate)}">日次基準値 ${escape(fxDate.slice(5).replace("-", "/"))}</time>` : ""}
+${fxStatus ? `<strong>${fxStatus}</strong>` : fxDate ? "" : "日次基準値"}</p>
+</div></div></section>
 <section class="forecast" aria-label="翌日から7日間の予報">${weather?.source === "Open-Meteo" ? '<small class="weather-source">天気 Open-Meteo</small>' : ""}${forecast}</section>
 <section class="subscriptions" aria-label="サブスクリプション更新予定">
 <div class="sub-heading"><h2>サブスクリプション更新予定<span class="sub-status">${renewalStatus}</span></h2><span>Cycrio</span></div>

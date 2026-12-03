@@ -153,3 +153,59 @@ test("long synthetic values stay within their allocated areas and load the embed
     await browser.close();
   }
 });
+
+test("the USD/JPY rate and reference date occupy separate lines above the forecast", async () => {
+  const browser = await openChromium();
+  try {
+    const page = await browser.newPage({
+      viewport: { width: 800, height: 480 },
+    });
+    for (const status of ["ready", "stale"] as const) {
+      await page.setContent(
+        dashboardHtml(
+          {
+            ...demo,
+            fx: { status, items: { rate: 158.42, observedAt: "2026-12-01" } },
+          },
+          font,
+        ),
+      );
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      const value = page.getByText("158.42", { exact: true });
+      const reference = page.getByText("日次基準値 12/01", { exact: true });
+      const rateBox = (await value.boundingBox())!;
+      const dateBox = (await reference.boundingBox())!;
+      const forecastBox = (await page.locator(".forecast").boundingBox())!;
+      assert.ok(
+        rateBox.y + rateBox.height <= dateBox.y,
+        "rate and reference date overlap",
+      );
+      assert.ok(
+        dateBox.y + dateBox.height <= forecastBox.y,
+        "reference date overlaps the forecast",
+      );
+      assert.ok(
+        await value.evaluate(
+          (element) => parseFloat(getComputedStyle(element).fontSize) >= 26,
+        ),
+      );
+      assert.ok(
+        await reference.evaluate(
+          (element) => parseFloat(getComputedStyle(element).fontSize) >= 14,
+        ),
+      );
+      const stale = page.getByText("古い情報", { exact: true });
+      if (status === "stale") {
+        const staleBox = (await stale.boundingBox())!;
+        assert.ok(
+          dateBox.x + dateBox.width < staleBox.x,
+          "stale marking overlaps the date",
+        );
+      } else {
+        assert.equal(await stale.count(), 0);
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});

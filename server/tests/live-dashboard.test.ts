@@ -66,7 +66,7 @@ test("live views show no fixture values, retain the reference day, and mark a fa
     items: { rate: 158.418, observedAt: "2026-12-01" },
   });
   assert.doesNotMatch(dashboardHtml(first), /サンプル|一宮町|\$5\.00/);
-  assert.match(dashboardHtml(first), /基準日 12\/01/);
+  assert.match(dashboardHtml(first), /日次基準値 12\/01/);
   assert.equal((await at(start + 15 * 60_000)).fx.status, "ready");
   assert.equal(requests, 1);
   const stale = await at(start + 60 * 60_000);
