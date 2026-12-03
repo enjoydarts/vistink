@@ -23,3 +23,5 @@ server/preview/
 firmware/include/wifi.local.h
 firmware/include/frame.local.h
 firmware/include/ota.local.h
+/vistink-development-kit-*/
+/vistink-market-update-*/
