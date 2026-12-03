@@ -5,8 +5,8 @@ import {
   encodeFrame,
   frameFormat,
   frameLength,
-  hashPattern,
   sha256,
+  verifiedFramePayload,
 } from "../frame.ts";
 import { dashboardHtml } from "../render/dashboard.ts";
 import type { Dashboard } from "../render/model.ts";
@@ -23,6 +23,7 @@ export interface StoredFrame {
   semanticSha256: string;
   frameSha256: string;
   bytes: ArrayBuffer;
+  renderedAt?: string;
 }
 
 export interface FrameServices {
@@ -45,6 +46,19 @@ export interface FrameServices {
 
 export const frameApp = new Hono<{ Bindings: FrameServices }>();
 type FrameContext = Context<{ Bindings: FrameServices }>;
+
+function recoverRenderTime(value: unknown, now: Date, day: string) {
+  if (typeof value !== "string") return undefined;
+  const previous = new Date(value);
+  if (
+    !Number.isFinite(previous.getTime()) ||
+    previous > now ||
+    jstDate(previous) !== day
+  )
+    return undefined;
+  return previous.toISOString();
+}
+
 frameApp.use("*", async (context, next) => {
   await next();
   context.header("Cache-Control", "private, no-store, no-transform");
@@ -151,9 +165,8 @@ frameApp.post("/v1/devices/:id/frame", async (context) => {
       service.buildDashboard(telemetry, now),
       service.frameRefreshGeneration?.(id),
     ]);
-    const canonicalTime = new Date(
-      jstDate(now) + "T00:00:00+09:00",
-    ).toISOString();
+    const day = jstDate(now);
+    const canonicalTime = new Date(day + "T00:00:00+09:00").toISOString();
     // Includes displayed content and the layout. The local raster pipeline
     // revision covers font and color-conversion changes outside the HTML.
     const semanticSha256 = await sha256(
@@ -165,13 +178,24 @@ frameApp.post("/v1/devices/:id/frame", async (context) => {
     if (
       !frame ||
       frame.semanticSha256 !== semanticSha256 ||
-      frame.bytes.byteLength !== frameLength ||
-      !hashPattern.test(frame.frameSha256)
+      !(await verifiedFramePayload(frame.bytes, frame.frameSha256))
     ) {
+      // Repairing storage alone need not advance the dashboard clock or repaint
+      // a device that already has the same valid image.
+      const previousTime =
+        frame?.semanticSha256 === semanticSha256
+          ? recoverRenderTime(frame.renderedAt, now, day)
+          : undefined;
+      const renderedAt = previousTime ?? dashboard.renderedAt;
       const bytes = encodeFrame(
-        await service.render(dashboardHtml(dashboard)),
+        await service.render(dashboardHtml({ ...dashboard, renderedAt })),
       ).buffer;
-      frame = { bytes, semanticSha256, frameSha256: await sha256(bytes) };
+      frame = {
+        bytes,
+        semanticSha256,
+        frameSha256: await sha256(bytes),
+        renderedAt,
+      };
       await service.write(id, frame);
     }
     if (telemetry.last_frame_sha256 === frame.frameSha256)

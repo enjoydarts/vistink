@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fixtureDashboard } from "../fixtures/frame.ts";
-import { sha256 } from "../src/frame.ts";
+import { framePayload, sha256 } from "../src/frame.ts";
 import {
   frameApp,
   type FrameServices,
@@ -120,6 +120,87 @@ test("renders once and returns 204 only for the cached, matching frame digest", 
   assert.equal(old.headers.get("x-frame-sha256"), digest);
   assert.equal(h.rendered.length, 1);
   assert.match(h.rendered[0], /2026\/12\/02 20:00/);
+});
+
+test("repairs changed cached bytes before acknowledging a match without advancing the display time", async () => {
+  const h = harness();
+  h.keepPixels();
+  const original = await h.request();
+  const digest = original.headers.get("x-frame-sha256");
+  const stored = h.cache.get("alpha")!;
+  const bytes = new Uint8Array(stored.bytes.slice(0));
+  bytes[16] ^= 0x01;
+  h.cache.set("alpha", { ...stored, bytes: bytes.buffer });
+  h.setTime("2026-12-02T11:20:00Z");
+  const body = JSON.stringify({ ...observation, last_frame_sha256: digest });
+  h.fail();
+  assert.equal((await h.request({ body })).status, 503);
+  h.recover();
+  const repaired = await h.request({ body });
+  assert.equal(repaired.status, 204);
+  assert.equal(await repaired.text(), "");
+  assert.equal(h.rendered.length, 2);
+  assert.equal(h.rendered[1], h.rendered[0]);
+  assert.equal(await sha256(h.cache.get("alpha")!.bytes), digest);
+});
+
+test("rebuilds a malformed cached frame even when its digest matches its bytes", async () => {
+  for (const byte of [0, 16]) {
+    const h = harness();
+    await h.request();
+    const original = h.cache.get("alpha")!;
+    const bytes = new Uint8Array(original.bytes.slice(0));
+    bytes[byte] = 0xff;
+    h.cache.set("alpha", {
+      ...original,
+      bytes: bytes.buffer,
+      frameSha256: await sha256(bytes),
+    });
+    const repaired = await h.request();
+    assert.equal(repaired.status, 200);
+    const repairedBytes = await repaired.arrayBuffer();
+    assert.ok(framePayload(repairedBytes));
+    assert.equal(
+      repaired.headers.get("x-frame-sha256"),
+      await sha256(repairedBytes),
+    );
+    assert.equal(h.rendered.length, 2);
+  }
+});
+
+test("uses an intact older cache entry without stored display time", async () => {
+  const h = harness();
+  const first = await h.request();
+  const { bytes, semanticSha256, frameSha256 } = h.cache.get("alpha")!;
+  h.cache.set("alpha", { bytes, semanticSha256, frameSha256 });
+  h.fail();
+  const body = JSON.stringify({
+    ...observation,
+    last_frame_sha256: frameSha256,
+  });
+  assert.equal(first.status, 200);
+  assert.equal((await h.request({ body })).status, 204);
+  assert.equal(h.rendered.length, 1);
+});
+
+test("uses current display time when corrupted cache metadata has an unusable timestamp", async () => {
+  for (const renderedAt of [
+    "unknown",
+    "2026-12-01T11:00:00Z",
+    "2026-12-02T11:21:00Z",
+  ]) {
+    const h = harness();
+    await h.request();
+    const stored = h.cache.get("alpha")!;
+    h.cache.set("alpha", {
+      ...stored,
+      renderedAt,
+      frameSha256: "0".repeat(64),
+    });
+    h.setTime("2026-12-02T11:20:00Z");
+    assert.equal((await h.request()).status, 200);
+    assert.match(h.rendered.at(-1) ?? "", /2026\/12\/02 20:20/);
+  }
 });
 
 test("retries an admin regeneration after a renderer failure and skips equally rendered pixels", async () => {

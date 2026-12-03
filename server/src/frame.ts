@@ -46,6 +46,15 @@ export function framePayload(
     : payload;
 }
 
+export async function verifiedFramePayload(
+  bytes: ArrayBuffer,
+  digest: string,
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (!hashPattern.test(digest)) return null;
+  const payload = framePayload(bytes);
+  return payload && (await sha256(bytes)) === digest ? payload : null;
+}
+
 export async function sha256(input: string | BufferSource): Promise<string> {
   const bytes =
     typeof input === "string" ? new TextEncoder().encode(input) : input;

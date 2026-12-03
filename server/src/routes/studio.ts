@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { html } from "hono/html";
 import { registeredDeviceIds } from "../auth/device.ts";
 import { readBounded } from "../body.ts";
-import { framePayload, sha256 } from "../frame.ts";
+import { verifiedFramePayload } from "../frame.ts";
 import { locationFields, type LocationUpdate } from "../location.ts";
 import { height, width } from "../render/dashboard.ts";
 import { palette } from "../render/palette.ts";
@@ -289,14 +289,8 @@ studioApp.get("/v1/devices/:id/preview", async (context) => {
   const id = context.req.param("id");
   const frame = await context.env.read(id);
   if (!frame) return previewPage(context, id, null);
-  const payload = framePayload(frame.bytes);
-  return previewPage(
-    context,
-    id,
-    payload && (await sha256(frame.bytes)) === frame.frameSha256
-      ? payload
-      : null,
-  );
+  const payload = await verifiedFramePayload(frame.bytes, frame.frameSha256);
+  return previewPage(context, id, payload);
 });
 
 studioApp.post("/v1/devices/:id/preview/location", async (context) => {
