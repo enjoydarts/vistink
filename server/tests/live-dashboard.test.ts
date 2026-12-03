@@ -148,7 +148,7 @@ test("a day-old location uses the last-stay label while retaining the forecast l
   assert.equal((await at(staleAt + 5 * 60_000)).location, "登録した地点");
 });
 
-test("a fresh unnamed location gets a cached municipality and attribution", async () => {
+test("a fresh unnamed location gets a cached municipality without rasterized credits", async () => {
   const { state, services } = memory();
   renewLocation(state, { latitude: 35, longitude: 140, observedAt: start });
   services.fetcher = async () => Response.json(quote);
@@ -162,9 +162,9 @@ test("a fresh unnamed location gets a cached municipality and attribution", asyn
   const view = await liveDashboard(services, telemetry, new Date(start + 1));
   assert.equal(view.location, "サンプル市");
   assert.match(dashboardHtml(view), /サンプル市/);
-  assert.match(
-    dashboardHtml(view),
-    /「位置参照情報ダウンロードサービス」（国土交通省）を加工して作成/,
+  assert.equal(
+    dashboardHtml(view).includes("位置参照情報ダウンロードサービス"),
+    false,
   );
   assert.equal(state.location?.label, null);
   const next = await liveDashboard(

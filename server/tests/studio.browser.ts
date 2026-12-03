@@ -65,6 +65,7 @@ test("the protected Studio shows the exact six colors and submits a same-origin 
   const origin = "http://127.0.0.1:" + address.port;
   services.studio = {
     origin,
+    reverseGeocodingEnabled: true,
     verify: async (token) => token === "fixture-access",
     allowed: async () => true,
     locationObservedAt: async () => location?.observedAt ?? null,
@@ -88,6 +89,28 @@ test("the protected Studio shows the exact six colors and submits a same-origin 
       assert.deepEqual(
         drawn,
         palette.flatMap((rgb) => [...rgb, 255]),
+      );
+      const source = page.getByRole("link", {
+        name: "「位置参照情報ダウンロードサービス」（国土交通省）",
+      });
+      assert.equal(await source.count(), 1);
+      assert.equal(
+        await source.getAttribute("href"),
+        "https://nlftp.mlit.go.jp/isj/",
+      );
+      assert.ok(
+        await source.evaluate(
+          (link) => parseFloat(getComputedStyle(link).fontSize) >= 16,
+        ),
+      );
+      const imageBottom = await page
+        .locator("canvas")
+        .evaluate((canvas) => canvas.getBoundingClientRect().bottom);
+      assert.ok(
+        await source.evaluate(
+          (link, bottom) => link.getBoundingClientRect().top >= bottom,
+          imageBottom,
+        ),
       );
       assert.equal(
         await page.evaluate(() => document.documentElement.scrollWidth),

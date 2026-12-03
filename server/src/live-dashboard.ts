@@ -155,7 +155,6 @@ export async function liveDashboard(
     location: location
       ? (recentLocation?.label ?? automaticLabel ?? "滞在先")
       : null,
-    locationSource: automaticLabel ? "HeartRails" : undefined,
     weather:
       current.location && services.openMeteoEnabled
         ? mapSection(

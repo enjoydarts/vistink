@@ -10,6 +10,7 @@ import type { FrameServices } from "./frame.ts";
 
 export interface StudioServices {
   origin: string;
+  reverseGeocodingEnabled?: boolean;
   verify(assertion: string): Promise<boolean>;
   allowed(): Promise<boolean>;
   locationObservedAt(): Promise<number | null>;
@@ -200,6 +201,16 @@ function previewPage(
                     aria-label="最新生成フレーム"
                     data-packed="${Buffer.from(payload).toString("base64")}"
                   ></canvas>
+                  ${
+                    context.var.studio.reverseGeocodingEnabled
+                      ? html`<p>
+                          地点名の出典
+                          <a href="https://nlftp.mlit.go.jp/isj/"
+                            >「位置参照情報ダウンロードサービス」（国土交通省）</a
+                          >を加工して作成
+                        </p>`
+                      : ""
+                  }
                   <script nonce="${nonce}">
                     const canvas = document.getElementById("frame");
                     const context = canvas.getContext("2d");

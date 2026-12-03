@@ -42,8 +42,6 @@ header, .current, .forecast, .subscriptions { position: absolute; left: 20px; wi
 header { height: 48px; border-bottom: 2px solid; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 h1 { font-size: 25px; white-space: nowrap; }
 .location { max-width: 432px; font-size: 19px; text-align: right; }
-.location.attributed { transform: translateY(-4px); }
-.location-source { position: absolute; right: 0; bottom: 1px; font-size: 8px; }
 .current { top: 48px; height: 142px; }
 .current > svg { position: absolute; top: 29px; left: 7px; width: 84px; height: 84px; }
 .outside { position: absolute; left: 96px; top: 17px; width: 182px; font-size: 82px; line-height: 1.25; font-weight: 700; white-space: nowrap; }
@@ -229,7 +227,7 @@ export function dashboardHtml(
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:">
 <title>Vistink ダッシュボード</title><style>${font}\n${css}</style></head>
 <body><main id="dashboard">
-<header><h1>${dateLabel.format(timestamp).replace("日", "日 ")}</h1><span class="location cut${data.locationSource ? " attributed" : ""}" title="${location}">${location}</span>${data.locationSource === "HeartRails" ? '<small class="location-source">出典：「位置参照情報ダウンロードサービス」（国土交通省）を加工して作成</small>' : ""}</header>
+<header><h1>${dateLabel.format(timestamp).replace("日", "日 ")}</h1><span class="location cut" title="${location}">${location}</span></header>
 <section class="current" aria-label="現在の天気と室内環境">
 ${weatherIcon(weather?.icon ?? "unknown")}
 <div class="outside${outside.length > 3 ? " compact" : ""}" data-field="outside">${outside}</div>
