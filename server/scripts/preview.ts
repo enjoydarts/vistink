@@ -1,12 +1,13 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { demo, stress } from "../fixtures/dashboard.ts";
+import { detailFixtures } from "../fixtures/market-detail.ts";
 import { dashboardHtml } from "../src/render/dashboard.ts";
 import { openChromium } from "../src/render/local-chromium.ts";
+import { marketDetailHtml } from "../src/render/market-detail.ts";
 import { PlaywrightRenderer } from "../src/render/playwright.ts";
 
 const output = resolve(process.argv[2] ?? "preview");
-const fixtures = { demo, stress };
 const font = await readFile(
   new URL("../assets/fonts/NotoSansJP.woff2", import.meta.url),
   "base64",
@@ -16,8 +17,15 @@ await mkdir(output, { recursive: true });
 const browser = await openChromium();
 try {
   const renderer = new PlaywrightRenderer(browser);
-  for (const [name, fixture] of Object.entries(fixtures)) {
-    const html = dashboardHtml(fixture, font);
+  const previews = [
+    ["demo", dashboardHtml(demo, font)],
+    ["stress", dashboardHtml(stress, font)],
+    ...detailFixtures.map((detail) => [
+      detail.id.toLowerCase(),
+      marketDetailHtml(detail, { fontDataBase64: font }),
+    ]),
+  ];
+  for (const [name, html] of previews) {
     const { png, sixColorPng } = await renderer.render(html);
     await Promise.all([
       writeFile(resolve(output, name + ".html"), html),

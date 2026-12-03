@@ -1,19 +1,72 @@
 import { fixtureDashboard } from "../fixtures/frame.ts";
+import { fixtureMarketDetail } from "../fixtures/market-detail.ts";
 import { studioAuth } from "./auth/studio.ts";
 import { readBounded } from "./body.ts";
 import { liveDashboard } from "./live-dashboard.ts";
+import {
+  marketCredentialIdentity,
+  marketHistoryKey,
+  marketSnapshotKey,
+  type MarketHistoryEntry,
+  type MarketSnapshot,
+} from "./market-refresh.ts";
+import { presentMarket } from "./market-view.ts";
+import { emptyMarketView, type MarketId } from "./market.ts";
 import type { FirmwareAssets } from "./ota.ts";
+import { marketPageId } from "./pages.ts";
+import { historyWindow } from "./providers/eodhd.ts";
 import { getMunicipality } from "./providers/heartrails.ts";
 import { maxLogoPngBytes, type CachedLogo } from "./providers/logos.ts";
 import type { FetchJson } from "./providers/json.ts";
 import { frameApp } from "./routes/frame.ts";
 import { cloudRenderer } from "./render/browser-run.ts";
 import { height, width } from "./render/dashboard.ts";
-import { readTelemetrySteps } from "./render/telemetry-view.ts";
+import type { MarketDetail } from "./render/market-detail.ts";
+import {
+  readTelemetrySteps,
+  telemetryDisplay,
+} from "./render/telemetry-view.ts";
 import { kvFrames } from "./storage/frames.ts";
 export { HomeObject } from "./storage/home-object.ts";
+export { MarketObject } from "./storage/market-object.ts";
 
-type WorkerEnv = VistinkWorkerEnv & { VISTINK_FIRMWARE?: FirmwareAssets };
+type WorkerEnv = VistinkWorkerEnv & {
+  VISTINK_FIRMWARE?: FirmwareAssets;
+  EODHD_API_TOKEN?: string;
+};
+
+function marketBindings(env: WorkerEnv) {
+  const token = env.EODHD_API_TOKEN?.trim();
+  if (
+    env.VISTINK_DATA_MODE !== "live" ||
+    env.VISTINK_EODHD !== "enabled" ||
+    !token ||
+    !env.VISTINK_MARKET
+  )
+    return;
+  return { token, object: env.VISTINK_MARKET.getByName("market") };
+}
+
+function presentHistory(
+  entry: MarketHistoryEntry | null,
+  id: MarketId,
+  now: number,
+): MarketDetail["history"] {
+  if (!entry?.history || entry.fetchedAt === null)
+    return { status: "unavailable" };
+  const { from, to } = historyWindow(id, now);
+  const points = entry.history.points.filter(
+    ({ date }) => date >= from && date <= to,
+  );
+  if (points.length === 0) return { status: "unavailable" };
+  return {
+    status:
+      entry.status === "stale" || now - entry.fetchedAt > 36 * 3_600_000
+        ? "stale"
+        : "ready",
+    items: { from, to, points, fetchedAt: entry.fetchedAt },
+  };
+}
 
 async function requestRenderer(
   env: VistinkWorkerEnv,
@@ -49,6 +102,15 @@ async function requestRenderer(
 }
 
 export default {
+  async scheduled(event: ScheduledController, env: WorkerEnv) {
+    const bindings = marketBindings(env);
+    if (!bindings) return;
+    if (event.cron === "0 * * * *")
+      await bindings.object.refresh(event.scheduledTime);
+    if (event.cron === "0 23 * * *" && env.VISTINK_EODHD_HISTORY === "enabled")
+      await bindings.object.refreshHistory(event.scheduledTime);
+  },
+
   fetch(request: Request, env: WorkerEnv) {
     const mode = env.VISTINK_DATA_MODE;
     const deadline = AbortSignal.timeout(15_000);
@@ -65,6 +127,31 @@ export default {
     const openMeteoEnabled = env.VISTINK_OPEN_METEO === "noncommercial";
     const reverseGeocodingEnabled =
       env.VISTINK_REVERSE_GEOCODER === "heartrails";
+    const market = marketBindings(env);
+    const historyEnabled = !!market && env.VISTINK_EODHD_HISTORY === "enabled";
+    let marketIdentity: Promise<string> | undefined;
+    const readMarket = market
+      ? async () =>
+          env.VISTINK_KV.get<MarketSnapshot>(
+            marketSnapshotKey(
+              await (marketIdentity ??= marketCredentialIdentity(market.token)),
+            ),
+            "json",
+          )
+      : undefined;
+    const readHistory =
+      market && historyEnabled
+        ? async (id: MarketId) =>
+            env.VISTINK_KV.get<MarketHistoryEntry>(
+              marketHistoryKey(
+                await (marketIdentity ??= marketCredentialIdentity(
+                  market.token,
+                )),
+                id,
+              ),
+              "json",
+            )
+        : undefined;
     const studio =
       home &&
       studioAuth(
@@ -84,19 +171,69 @@ export default {
               ...studio,
               openMeteoEnabled,
               reverseGeocodingEnabled,
+              market: readMarket,
+              marketBudget: market
+                ? () => market.object.readBudget()
+                : undefined,
+              refreshMarketUsage: market
+                ? async () => {
+                    await market.object.refreshUsage();
+                  }
+                : undefined,
               allowed: async () =>
                 (await locationLimit.limit({ key: "studio" })).success,
               locationObservedAt: () => home.locationObservedAt(),
               updateLocation: (update) => home.setManualLocation(update),
-              requestRefresh: (id) => home.requestFrameRefresh(id),
+              requestRefresh: (id, page) => home.requestFrameRefresh(id, page),
+              pages: {
+                read: (id) => home.pageConfig(id),
+                update: (id, config) => home.updatePageConfig(id, config),
+                select: (id, page) => home.selectPage(id, page),
+              },
+              marketHistory: readHistory,
             }
           : undefined,
       frameRefreshGeneration:
-        home && studio ? (id) => home.frameRefreshGeneration(id) : undefined,
+        home && studio
+          ? (id, page) => home.frameRefreshGeneration(id, page)
+          : undefined,
+      pageConfig: home && studio ? (id) => home.pageConfig(id) : undefined,
       now: () => new Date(),
       allowed: async (id) =>
         (await env.VISTINK_FRAME_LIMIT.limit({ key: id })).success,
       ...kvFrames(env.VISTINK_KV),
+      buildMarketDetail: async (telemetry, now, page, position) => {
+        const steps = readTelemetrySteps(env.VISTINK_TELEMETRY_STEPS);
+        const id = marketPageId(page);
+        if (mode === "fixture") {
+          return fixtureMarketDetail(
+            fixtureDashboard(telemetry, now, steps),
+            id,
+            position,
+          );
+        }
+        if (!home) throw new Error("Data source disabled");
+        const time = now.getTime();
+        const [location, snapshot, history] = await Promise.all([
+          home.displayLocation(time, reverseGeocodingEnabled),
+          readMarket?.().catch(() => null) ?? null,
+          readHistory?.(id).catch(() => null) ?? null,
+        ]);
+        return {
+          id,
+          position,
+          renderedAt: now.toISOString(),
+          location,
+          device: telemetryDisplay(telemetry, steps).device,
+          quote: (readMarket
+            ? presentMarket(snapshot, time)
+            : emptyMarketView("unconfigured"))[id],
+          quoteFetchedAt: snapshot?.quotes[id]?.fetchedAt ?? null,
+          history: readHistory
+            ? presentHistory(history, id, time)
+            : { status: "unconfigured" },
+        };
+      },
       buildDashboard: async (telemetry, now) => {
         const steps = readTelemetrySteps(env.VISTINK_TELEMETRY_STEPS);
         if (mode === "fixture") return fixtureDashboard(telemetry, now, steps);
@@ -109,6 +246,9 @@ export default {
               ? (location) => getMunicipality(location, fetchWithinDeadline)
               : undefined,
             openMeteoEnabled,
+            market: readMarket
+              ? async () => presentMarket(await readMarket(), now.getTime())
+              : undefined,
             cycrio:
               env.VISTINK_CYCRIO_TOKEN && env.VISTINK_CYCRIO_ORIGIN
                 ? {

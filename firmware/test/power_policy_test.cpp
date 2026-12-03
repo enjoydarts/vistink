@@ -32,7 +32,7 @@ void greenWakeCanFinishBeforeBoot() {
 void greenLongPressRequiresExistingMaintenance() {
     UserButtons normal;
     normal.resumeWake(100, Keys::green);
-    assert(normal.sample(1600, Keys::green) == Action::none);
+    assert(normal.sample(1600, Keys::green) == Action::home);
     assert(!normal.pending());
     assert(normal.sample(1650, Keys::none) == Action::none);
     assert(normal.sample(1685, Keys::none) == Action::none);
@@ -56,14 +56,18 @@ void greenLongPressRequiresExistingMaintenance() {
     assert(inMaintenance.sample(1685, Keys::none, true) == Action::none);
 }
 
-void navigationTapsDoNotRefresh() {
+void navigationTapsSelectAdjacentPages() {
     UserButtons buttons;
     buttons.resumeWake(100, Keys::center);
     assert(buttons.sample(120, Keys::none) == Action::none);
-    assert(buttons.sample(155, Keys::none) == Action::none);
+    assert(buttons.sample(155, Keys::none) == Action::next);
     assert(!buttons.pending());
     assert(buttons.sample(170, Keys::left) == Action::none);
     assert(buttons.sample(205, Keys::left) == Action::none);
+    assert(buttons.sample(265, Keys::none) == Action::none);
+    assert(buttons.sample(300, Keys::none) == Action::previous);
+    assert(buttons.sample(350, Keys::left) == Action::none);
+    assert(buttons.sample(385, Keys::left) == Action::none);
     assert(buttons.sample(2200, Keys::left) == Action::none);
     assert(!buttons.pending());
     assert(buttons.sample(2250, Keys::none) == Action::none);
@@ -166,7 +170,7 @@ int main() {
     greenShortPressRefreshesOnce();
     greenWakeCanFinishBeforeBoot();
     greenLongPressRequiresExistingMaintenance();
-    navigationTapsDoNotRefresh();
+    navigationTapsSelectAdjacentPages();
     centerAloneEntersMaintenanceAcrossClockWrap();
     navigationChordUsesOverlapAndFiresOncePerHold();
     releasingPartOfChordDoesNotEnterMaintenance();

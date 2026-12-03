@@ -82,7 +82,7 @@ inline int64_t remainingTimerSleep(int64_t now, int64_t deadline) {
     return std::max<int64_t>(0, deadline - now);
 }
 
-enum class ButtonAction { none, refresh, maintenance, wifiSetup, ota };
+enum class ButtonAction { none, refresh, previous, next, home, maintenance, wifiSetup, ota };
 
 class UserButtons {
 public:
@@ -103,9 +103,12 @@ public:
             const uint8_t previous = stable_;
             stable_ = raw_;
             if (stable_ == none) {
-                const bool refresh = previous == green && !consumed_ && changedAt_ - pressedAt_ < kHoldMs;
+                const bool tap = !consumed_ && changedAt_ - pressedAt_ < kHoldMs;
                 consumed_ = false;
-                return refresh ? ButtonAction::refresh : ButtonAction::none;
+                if (tap && previous == green) return ButtonAction::refresh;
+                if (tap && previous == left) return ButtonAction::previous;
+                if (tap && previous == center) return ButtonAction::next;
+                return ButtonAction::none;
             }
             // The two navigation buttons can overlap in either order. Once a
             // combination breaks, wait for all keys to be released.
@@ -127,13 +130,15 @@ public:
         }
         if (stable_ == green && heldMs >= kHoldMs) {
             consumed_ = true;
-            if (otaAllowed_ && maintenance) return ButtonAction::ota;
+            if (otaAllowed_ == maintenance) return maintenance ? ButtonAction::ota : ButtonAction::home;
         }
+        if (stable_ == left && heldMs >= kHoldMs) consumed_ = true;
         return ButtonAction::none;
     }
 
     bool pending() const {
-        return stable_ != raw_ || (!consumed_ && (stable_ == green || stable_ == center || stable_ == setup));
+        return stable_ != raw_ || (!consumed_ &&
+               (stable_ == green || stable_ == center || stable_ == left || stable_ == setup));
     }
 
 private:

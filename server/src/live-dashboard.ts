@@ -1,8 +1,8 @@
 import { sha256 } from "./frame.ts";
 import { jstDate } from "./jst.ts";
-import { isCurrentLocation, type Location } from "./location.ts";
+import type { Location } from "./location.ts";
+import { emptyMarketView } from "./market.ts";
 import { getUpcoming, type CycrioConfig } from "./providers/cycrio.ts";
-import { getUsdJpy } from "./providers/frankfurter.ts";
 import { ProviderResponseError, type FetchJson } from "./providers/json.ts";
 import {
   getLogo,
@@ -11,12 +11,17 @@ import {
   type NormalizeLogo,
 } from "./providers/logos.ts";
 import { getForecast, presentWeather } from "./providers/open-meteo.ts";
-import type { Dashboard, Section } from "./render/model.ts";
+import type { Dashboard, MarketView, Section } from "./render/model.ts";
 import {
   telemetryDisplay,
   type TelemetrySteps,
 } from "./render/telemetry-view.ts";
-import { presentCache, type Home, type SourceUpdates } from "./storage/home.ts";
+import {
+  locationLabel,
+  presentCache,
+  type Home,
+  type SourceUpdates,
+} from "./storage/home.ts";
 import type { HomeObject } from "./storage/home-object.ts";
 import type { Telemetry } from "./telemetry.ts";
 
@@ -28,6 +33,7 @@ export interface LiveSources {
     finish(...args: Parameters<HomeObject["finish"]>): Promise<Home>;
   };
   openMeteoEnabled: boolean;
+  market?(): Promise<MarketView>;
   reverseGeocode?(location: Location): Promise<string | null>;
   cycrio?: CycrioConfig;
   logos: LogoCache;
@@ -64,18 +70,17 @@ export async function liveDashboard(
     timestamp,
     {
       weather: services.openMeteoEnabled,
-      fx: true,
       cycrio: !!cycrio,
       geocode: !!services.reverseGeocode,
     },
     signature,
   );
 
-  const [weather, fx, geocode, renewals] = await Promise.all([
+  const [weather, market, geocode, renewals] = await Promise.all([
     tickets.weather && home.location
       ? getForecast(home.location, services.fetcher).catch(() => undefined)
       : undefined,
-    tickets.fx ? getUsdJpy(services.fetcher).catch(() => undefined) : undefined,
+    services.market?.().catch(() => emptyMarketView("unavailable")),
     tickets.geocode && home.location
       ? services
           .reverseGeocode?.(home.location)
@@ -122,7 +127,6 @@ export async function liveDashboard(
   const updates: SourceUpdates = {};
   if (weather && tickets.weather)
     updates.weather = { ticket: tickets.weather, value: weather };
-  if (fx && tickets.fx) updates.fx = { ticket: tickets.fx, value: fx };
   if (geocode && tickets.geocode)
     updates.geocode = { ticket: tickets.geocode, value: geocode };
   if (renewals !== undefined && tickets.cycrio)
@@ -140,21 +144,9 @@ export async function liveDashboard(
           (items) => items.filter((item) => item.date >= jstDate(now)),
         )
       : { status: "unconfigured" as const };
-  const location = current.location;
-  const recentLocation =
-    location && isCurrentLocation(location, timestamp) ? location : null;
-  const municipality =
-    services.reverseGeocode && recentLocation && !recentLocation.label
-      ? presentCache(current.sources.geocode, "geocode", timestamp)
-      : null;
-  const automaticLabel =
-    municipality && "items" in municipality ? municipality.items.label : null;
-
   return {
     renderedAt: now.toISOString(),
-    location: location
-      ? (recentLocation?.label ?? automaticLabel ?? "滞在先")
-      : null,
+    location: locationLabel(current, timestamp, !!services.reverseGeocode),
     weather:
       current.location && services.openMeteoEnabled
         ? mapSection(
@@ -162,10 +154,7 @@ export async function liveDashboard(
             (forecast) => presentWeather(forecast, now),
           )
         : { status: "unconfigured" },
-    fx: mapSection(
-      presentCache(current.sources.fx, "fx", timestamp),
-      (rate) => ({ rate: rate.rate, observedAt: rate.observedAt }),
-    ),
+    market: market ?? emptyMarketView("unconfigured"),
     renewals: renewalsView,
     ...telemetryDisplay(telemetry, steps),
   };

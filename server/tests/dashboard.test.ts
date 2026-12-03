@@ -3,22 +3,27 @@ import { test } from "node:test";
 import { demo, stress } from "../fixtures/dashboard.ts";
 import { dashboardHtml } from "../src/render/dashboard.ts";
 
-test("renders Japanese date, seven forecast cells and five subscription columns", () => {
+test("renders Japanese date, five market indices and five subscription columns", () => {
   const html = dashboardHtml(demo);
-  assert.match(html, /12月2日 水曜日/);
+  for (const name of ["日経平均", "S&amp;P 500", "NASDAQ", "SOX", "VIX"]) {
+    assert.ok(html.includes(`>${name}</`), `missing ${name}`);
+  }
+  assert.match(html, /51,240\.00/);
+  assert.match(html, /\+417\.00/);
+  assert.match(html, /12月2日 <span class="weekday">水曜日<\/span>/);
   assert.match(html, /更新 2026\/12\/02 19:30/);
   assert.match(html, /Vistink v0\.1\.0/);
   assert.match(html, /¥33,600/);
   assert.match(html, /\$25\.00/);
   assert.match(html, /降水確率<small>（次の1h）<\/small>/);
-  assert.equal(html.match(/class="day"/g)?.length, 7);
+  assert.doesNotMatch(html, /翌日から7日間の予報/);
   assert.equal(html.match(/class="renewal"/g)?.length, 5);
   assert.doesNotMatch(html, /<script/);
 });
 
 test("keeps missing values and escapes untrusted display strings", () => {
   const html = dashboardHtml({ ...stress, location: "<img src=x>" });
-  assert.match(html, /192\.168\.100\.245/);
+  assert.match(html, /192\.0\.2\.245/);
   assert.match(html, /EUR\s+1,234,567\.89/);
   assert.match(html, /XAF\s+9,007,199,254,740,991/);
   assert.match(html, /−18°/);

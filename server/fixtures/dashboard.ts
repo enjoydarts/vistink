@@ -1,7 +1,40 @@
-import type { Dashboard } from "../src/render/model.ts";
+import type { Dashboard, MarketView } from "../src/render/model.ts";
+
+const renderedAt = "2026-12-02T10:30:00Z";
+
+export function mockMarketAt(timestamp: Date) {
+  const quoteAt = timestamp.getTime() - 900_000;
+  const quote = (
+    price: number,
+    previousClose: number,
+    change: number,
+    changePercent: number,
+  ) => ({
+    status: "ready" as const,
+    items: {
+      price,
+      previousClose,
+      change,
+      changePercent,
+      quoteAt,
+      kind: "delayed" as const,
+      marketState: "unknown" as const,
+    },
+  });
+  return {
+    nikkei: quote(51240, 50823, 417, 0.82),
+    sp500: quote(7182.4, 7157.35, 25.05, 0.35),
+    nasdaq: quote(23458.2, 23198.38, 259.82, 1.12),
+    sox: quote(6782.5, 6815.21, -32.71, -0.48),
+    vix: quote(18.42, 17.6, 0.82, 4.66),
+    usdJpy: quote(158.42, 158.24, 0.18, 0.11),
+  } satisfies MarketView;
+}
+
+const market = mockMarketAt(new Date(renderedAt));
 
 export const demo: Dashboard = {
-  renderedAt: "2026-12-02T10:30:00Z",
+  renderedAt,
   location: "サンプル地点",
   weather: {
     status: "ready",
@@ -13,19 +46,10 @@ export const demo: Dashboard = {
       low: 7,
       rainChance: 10,
       wind: 3.2,
-      forecast: [
-        { date: "2026-12-03", icon: "sun", high: 15, low: 6 },
-        { date: "2026-12-04", icon: "sun", high: 16, low: 7 },
-        { date: "2026-12-05", icon: "partly-cloudy", high: 14, low: 8 },
-        { date: "2026-12-06", icon: "rain", high: 11, low: 5 },
-        { date: "2026-12-07", icon: "sun", high: 13, low: 4 },
-        { date: "2026-12-08", icon: "sun", high: 14, low: 6 },
-        { date: "2026-12-09", icon: "rain", high: 15, low: 7 },
-      ],
     },
   },
   inside: { temperature: 22.4, humidity: 48 },
-  fx: { status: "ready", items: { rate: 158.42 } },
+  market,
   renewals: {
     status: "ready",
     items: [
@@ -91,16 +115,47 @@ export const stress: Dashboard = {
             high: -12,
             low: -22,
             rainChance: null,
-            forecast: demo.weather.items.forecast.map((day) => ({
-              ...day,
-              high: -10,
-              low: -22,
-            })),
+            wind: 150,
           },
         }
       : demo.weather,
   inside: { temperature: null, humidity: null },
-  fx: { status: "unavailable" },
+  market: {
+    nikkei: {
+      status: "ready",
+      items: {
+        ...market.nikkei.items,
+        price: 123456789.01,
+        previousClose: 123456789.01,
+        change: 0,
+        changePercent: 0,
+      },
+    },
+    sp500: { status: "unavailable" },
+    nasdaq: {
+      status: "stale",
+      items: {
+        ...market.nasdaq.items,
+        kind: "daily",
+        marketState: "closed",
+        change: null,
+        changePercent: null,
+        previousClose: null,
+      },
+    },
+    sox: market.sox,
+    vix: {
+      status: "ready",
+      items: {
+        ...market.vix.items,
+        price: 17.6,
+        previousClose: 18.42,
+        change: -0.82,
+        changePercent: -4.45,
+      },
+    },
+    usdJpy: { status: "unconfigured" },
+  },
   renewals: {
     status: "ready",
     items: [

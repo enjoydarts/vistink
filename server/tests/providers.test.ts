@@ -5,7 +5,6 @@ import {
   presentWeather,
   wmo,
 } from "../src/providers/open-meteo.ts";
-import { getUsdJpy } from "../src/providers/frankfurter.ts";
 import { getUpcoming } from "../src/providers/cycrio.ts";
 
 const uuid = (n: number) => "11111111-1111-4111-8111-11111111111" + n;
@@ -20,7 +19,7 @@ const fetchJson =
     return Response.json(value);
   };
 
-test("Open-Meteo uses JST timestamps, the containing hourly interval, and seven days from tomorrow", async () => {
+test("Open-Meteo uses JST timestamps and the containing hourly interval across midnight", async () => {
   const model = await getForecast(
     { latitude: 35.37, longitude: 140.37 },
     fetchJson(
@@ -35,28 +34,28 @@ test("Open-Meteo uses JST timestamps, the containing hourly interval, and seven 
           is_day: 1,
         },
         hourly: {
-          time: ["2026-12-02T13:00", "2026-12-02T15:00", "2026-12-02T14:00"],
-          precipitation_probability: [2, 50, 30],
+          time: [
+            "2026-12-02T13:00",
+            "2026-12-02T15:00",
+            "2026-12-02T14:00",
+            "2026-12-03T00:00",
+            "2026-12-03T01:00",
+          ],
+          precipitation_probability: [2, 50, 30, 65, 70],
         },
         daily: {
-          time: [
-            "2026-12-02",
-            "2026-12-03",
-            "2026-12-04",
-            "2026-12-05",
-            "2026-12-06",
-            "2026-12-07",
-            "2026-12-08",
-            "2026-12-09",
-          ],
-          weather_code: [0, 2, 3, 71, 48, 9999, 63, 0],
-          temperature_2m_max: [17, 16, 15, null, 14, 14, 13, 14],
-          temperature_2m_min: [7, 5, 4, 3, 4, null, 5, 6],
+          time: ["2026-12-02", "2026-12-03"],
+          temperature_2m_max: [17, 16],
+          temperature_2m_min: [7, 5],
         },
       },
       (url) => {
         assert.equal(url.hostname, "api.open-meteo.com");
-        assert.equal(url.searchParams.get("forecast_days"), "8");
+        assert.equal(url.searchParams.get("forecast_days"), "2");
+        assert.equal(
+          url.searchParams.get("daily"),
+          "temperature_2m_max,temperature_2m_min",
+        );
         assert.equal(url.searchParams.get("timezone"), "Asia/Tokyo");
         assert.equal(url.searchParams.get("wind_speed_unit"), "ms");
         assert.equal(url.searchParams.get("latitude"), "35.37");
@@ -66,14 +65,20 @@ test("Open-Meteo uses JST timestamps, the containing hourly interval, and seven 
   const display = presentWeather(model, now);
   assert.equal(display.rainChance, 30);
   assert.equal(display.high, 17);
-  assert.equal(display.forecast.length, 7);
-  assert.equal(display.forecast[0].date, "2026-12-03");
-  assert.equal(display.forecast[2].high, null);
-  assert.equal(display.forecast[4].icon, "unknown");
+  assert.equal("forecast" in display, false);
   assert.equal(
     presentWeather(model, new Date("2026-12-02T05:00:00Z")).rainChance,
     50,
   );
+  const beforeMidnight = presentWeather(
+    model,
+    new Date("2026-12-02T14:59:00Z"),
+  );
+  assert.equal(beforeMidnight.rainChance, 65);
+  assert.equal(beforeMidnight.high, 17);
+  const afterMidnight = presentWeather(model, new Date("2026-12-02T15:10:00Z"));
+  assert.equal(afterMidnight.rainChance, 70);
+  assert.equal(afterMidnight.high, 16);
 });
 
 test("every Open-Meteo documented WMO code has a Japanese condition and known icon", () => {
@@ -98,31 +103,6 @@ test("malformed weather arrays or a non-JST response fail closed", async () => {
     getForecast(
       { latitude: 0, longitude: 0 },
       fetchJson({ timezone: "GMT", current: {}, daily: {}, hourly: {} }),
-    ),
-  );
-});
-
-test("Frankfurter returns the reference date even when the request is made on a holiday", async () => {
-  const result = await getUsdJpy(
-    fetchJson(
-      { date: "2026-11-27", base: "USD", quote: "JPY", rate: 158.418 },
-      (url) => {
-        assert.equal(
-          url.toString(),
-          "https://api.frankfurter.dev/v2/rate/usd/jpy",
-        );
-      },
-    ),
-  );
-  assert.deepEqual(result, {
-    rate: 158.418,
-    observedAt: "2026-11-27",
-    source: "Frankfurter",
-    kind: "daily-reference",
-  });
-  await assert.rejects(
-    getUsdJpy(
-      fetchJson({ date: "2026-02-31", base: "USD", quote: "JPY", rate: 12 }),
     ),
   );
 });

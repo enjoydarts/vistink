@@ -1,8 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
 import type { LocationUpdate } from "../location.ts";
+import { defaultPageConfig, type PageConfig, type PageId } from "../pages.ts";
 import {
   emptyHome,
   finishSources,
+  locationLabel,
   renewLocation,
   reserveSources,
   type Home,
@@ -22,7 +24,8 @@ export class HomeObject extends DurableObject<VistinkWorkerEnv> {
       .exec<{ json: string }>("SELECT json FROM snapshot WHERE id = 1")
       .toArray()[0];
     if (!row) return emptyHome();
-    const home: Home = JSON.parse(row.json);
+    const home: Home & { sources: { fx?: unknown } } = JSON.parse(row.json);
+    delete home.sources.fx;
     home.sources.geocode ??= emptyHome().sources.geocode;
     return home;
   }
@@ -36,6 +39,10 @@ export class HomeObject extends DurableObject<VistinkWorkerEnv> {
 
   locationObservedAt(): number | null {
     return this.load().location?.observedAt ?? null;
+  }
+
+  displayLocation(now: number, geocode: boolean) {
+    return locationLabel(this.load(), now, geocode);
   }
 
   updateLocation(update: LocationUpdate) {
@@ -57,12 +64,39 @@ export class HomeObject extends DurableObject<VistinkWorkerEnv> {
     this.save(home);
   }
 
-  frameRefreshGeneration(id: string) {
-    return this.ctx.storage.kv.get<string>("frame-generation:" + id) ?? null;
+  frameRefreshGeneration(id: string, page: PageId = "home") {
+    return this.ctx.storage.kv.get<string>(generationKey(id, page)) ?? null;
   }
 
-  requestFrameRefresh(id: string) {
-    this.ctx.storage.kv.put("frame-generation:" + id, crypto.randomUUID());
+  requestFrameRefresh(id: string, page: PageId = "home") {
+    this.ctx.storage.kv.put(generationKey(id, page), crypto.randomUUID());
+  }
+
+  pageConfig(id: string): PageConfig {
+    return (
+      this.ctx.storage.kv.get<PageConfig>("pages:" + id) ?? defaultPageConfig
+    );
+  }
+
+  updatePageConfig(id: string, config: PageConfig) {
+    const previous = this.pageConfig(id);
+    if (
+      previous.homeOnSchedule === config.homeOnSchedule &&
+      previous.order.every((page, position) => page === config.order[position])
+    )
+      return;
+    this.ctx.storage.kv.put("pages:" + id, {
+      ...config,
+      command: previous.command,
+    });
+  }
+
+  selectPage(id: string, page: PageId) {
+    const previous = this.pageConfig(id);
+    this.ctx.storage.kv.put("pages:" + id, {
+      ...previous,
+      command: { page, revision: crypto.randomUUID() },
+    });
   }
 
   reserve(
@@ -86,4 +120,8 @@ export class HomeObject extends DurableObject<VistinkWorkerEnv> {
     if (finishSources(home, now, updates)) this.save(home);
     return home;
   }
+}
+
+function generationKey(id: string, page: PageId) {
+  return "frame-generation:" + id + (page === "home" ? "" : ":" + page);
 }

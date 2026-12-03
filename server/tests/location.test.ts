@@ -6,14 +6,13 @@ import {
   renewLocation,
   reserveSources,
   finishSources,
-  presentCache,
 } from "../src/storage/home.ts";
 import { sha256 } from "../src/frame.ts";
 import { frameApp, type FrameServices } from "../src/routes/frame.ts";
 import { fixtureDashboard } from "../fixtures/frame.ts";
 
 const now = new Date("2026-12-02T04:15:00Z").getTime();
-const onlyWeather = { weather: true, fx: false, cycrio: false };
+const onlyWeather = { weather: true, cycrio: false };
 const location = {
   latitude: 35.37,
   longitude: 140.37,
@@ -92,41 +91,6 @@ test("location updates are idempotent; stale or conflicting events and old weath
   assert.equal(state.sources.weather.value, null);
   assert.equal(state.location?.latitude, 36);
   assert.ok(reserveSources(state, now + 1000, onlyWeather).tickets.weather);
-});
-
-test("freshness limits attempts, preserves a holiday reference rate on failure, and expires stale values", () => {
-  const state = emptyHome();
-  const enabled = { weather: false, fx: true, cycrio: false };
-  const { tickets } = reserveSources(state, now, enabled);
-  assert.ok(tickets.fx);
-  assert.equal(
-    reserveSources(state, now + 5_000, enabled).tickets.fx,
-    undefined,
-  );
-  const rate = {
-    rate: 158.42,
-    observedAt: "2026-11-27",
-    source: "Frankfurter",
-    kind: "daily-reference",
-  } as const;
-  finishSources(state, now, { fx: { ticket: tickets.fx, value: rate } });
-  assert.equal(
-    presentCache(state.sources.fx, "fx", now + 3_599_999).status,
-    "ready",
-  );
-  assert.equal(
-    reserveSources(state, now + 3_599_999, enabled).tickets.fx,
-    undefined,
-  );
-  assert.ok(reserveSources(state, now + 3_600_000, enabled).tickets.fx);
-  assert.deepEqual(presentCache(state.sources.fx, "fx", now + 3_600_000), {
-    status: "stale",
-    items: rate,
-  });
-  assert.equal(
-    presentCache(state.sources.fx, "fx", now + 7 * 86_400_000 + 1).status,
-    "unavailable",
-  );
 });
 
 test("the live location route accepts only its dedicated token and never echoes coordinates", async () => {

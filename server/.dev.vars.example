@@ -10,5 +10,11 @@ VISTINK_CYCRIO_TOKEN=''
 # To run with providers: VISTINK_DATA_MODE=live
 # Open-Meteo public API: VISTINK_OPEN_METEO=noncommercial
 # Japanese place names: VISTINK_REVERSE_GEOCODER=heartrails
+# Private market data. Verify the account entitlements before enabling.
+VISTINK_EODHD=disabled
+EODHD_API_TOKEN=''
+VISTINK_EODHD_DAILY=disabled
+VISTINK_EODHD_HISTORY=disabled
+VISTINK_EODHD_LOW_BALANCE=10000
 # Optional display rounding steps in C, %, dBm and %.
 # VISTINK_TELEMETRY_STEPS='{"temperatureC":0.5,"humidityPercent":2,"rssiDbm":5,"batteryPercent":5}'

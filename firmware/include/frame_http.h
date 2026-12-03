@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include "frame.h"
+#include "frame_pages.h"
 
 namespace vistink {
 
@@ -57,6 +57,7 @@ enum class HttpFrameStatus { error, unchanged, body };
 struct HttpFrameResponse {
     HttpFrameStatus status = HttpFrameStatus::error;
     FrameDigest advertised{};
+    FramePageResponse page{};
 };
 
 // Read returns up to the requested byte count, or zero on disconnect or deadline.
@@ -65,10 +66,21 @@ class FrameHttpReader {
 public:
     explicit FrameHttpReader(Read read) : read_(read) {}
 
-    HttpFrameResponse readHeaders(bool acknowledged) {
+    HttpFrameResponse readHeaders(const FramePageRequest& request) {
         const auto response = readResponse(kFrameLength);
         HttpFrameResponse interpreted{};
-        if (response.code == 204 && acknowledged && response.length == 0) {
+        auto page = response.page;
+        if (page.id == PageId::none) {
+            if (request.selected != PageId::home || response.hasOrder || page.selection[0]) return {};
+            page.id = PageId::home;
+            page.legacy = true;
+        } else if (!response.hasOrder ||
+                   (page.id != request.selected && !page.selection[0] &&
+                    !(request.scheduled && page.id == PageId::home)) ||
+                   (page.selection[0] && page.selection == request.applied)) {
+            return {};
+        }
+        if (response.code == 204 && request.acknowledged == page.id && response.length == 0) {
             interpreted.status = HttpFrameStatus::unchanged;
         }
         if (response.code == 200 && response.length == kFrameLength && response.format && response.digest &&
@@ -76,6 +88,7 @@ public:
             interpreted.status = HttpFrameStatus::body;
             interpreted.advertised = response.sha256;
         }
+        if (interpreted.status != HttpFrameStatus::error) interpreted.page = page;
         return interpreted;
     }
 
@@ -107,6 +120,8 @@ private:
         bool format = false;
         bool digest = false;
         FrameDigest sha256{};
+        bool hasOrder = false;
+        FramePageResponse page{};
     };
 
     Response readResponse(size_t maximum) {
@@ -119,7 +134,9 @@ private:
         else if (std::strncmp(line + 9, "204", 3) == 0) response.code = 204;
         else return {};
 
-        enum Fields : uint8_t { length = 1, media = 2, format = 4, hash = 8, coding = 16 };
+        enum Fields : uint8_t {
+            length = 1, media = 2, format = 4, hash = 8, coding = 16, page = 32, order = 64, selection = 128,
+        };
         uint8_t seen = 0;
         while (readLine(line)) {
             if (!*line) return response;
@@ -155,6 +172,20 @@ private:
             } else if (std::strcmp(line, "content-encoding") == 0) {
                 field = coding;
                 valid = std::strcmp(end, "identity") == 0;
+            } else if (std::strcmp(line, "x-frame-page") == 0) {
+                field = page;
+                response.page.id = parsePageId(end, std::strlen(end));
+                valid = validPage(response.page.id);
+            } else if (std::strcmp(line, "x-vistink-page-order") == 0) {
+                field = order;
+                response.hasOrder = valid = parsePageOrder(end, response.page.order);
+            } else if (std::strcmp(line, "x-vistink-page-selection") == 0) {
+                field = selection;
+                valid = std::strlen(end) + 1 == response.page.selection.size();
+                if (valid) {
+                    std::strcpy(response.page.selection.data(), end);
+                    valid = validSelection(response.page.selection);
+                }
             } else if (std::strcmp(line, "transfer-encoding") == 0) {
                 return {};
             }

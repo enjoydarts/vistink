@@ -55,14 +55,17 @@ void FrameBufferDeleter::operator()(uint8_t* buffer) const {
 
 FrameDownload downloadFrame(const FrameEndpoint& endpoint, const IndoorReading* indoor,
                             uint32_t batteryMillivolts, int8_t batteryPercent,
-                            const FrameDigest* lastDrawn) {
+                            const FramePageRequest& request, const FrameDigest* lastDrawn) {
     FrameDownload result;
     String body;
+    char suffix[100];
+    if (!frameRequestSuffix(request, suffix)) return result;
     if (!makeTelemetry(body, indoor, batteryMillivolts, batteryPercent, lastDrawn)) return result;
     DeviceHttps connection;
-    if (!connection.request(endpoint, "frame", kFrameTimeoutMs, &body)) return result;
+    if (!connection.request(endpoint, suffix, kFrameTimeoutMs, &body)) return result;
     FrameHttpReader<DeviceHttps&> reader(connection);
-    const auto response = reader.readHeaders(lastDrawn != nullptr);
+    const auto response = reader.readHeaders(request);
+    result.page = response.page;
     if (response.status == HttpFrameStatus::unchanged) {
         result.status = FrameDownload::Status::unchanged;
         return result;

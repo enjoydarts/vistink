@@ -70,6 +70,7 @@ constexpr uint8_t kPanelBusy = 13;
 constexpr int kPanelPageRows = 40;
 constexpr char kFramePendingKey[] = "frame_pending";
 constexpr char kFrameHashKey[] = "frame_sha256";
+constexpr char kPageStateKey[] = "page_state";
 constexpr char kOtaPromptKey[] = "ota_prompt";
 constexpr time_t kMinimumUtc = 1704067200;
 constexpr uint32_t kWakeStateTag = 0x56495303;
@@ -79,7 +80,7 @@ struct RetainedWakeState {
     uint32_t panelUtc;
     uint8_t failures;
     bool panelInProgress;
-    bool restoreSetupScreen;
+    bool resumePageCheck;  // Keep the setup restore flag's RTC offset for OTA compatibility.
     int64_t timerDeadlineUs;
 };
 
@@ -118,6 +119,8 @@ bool operating = false;
 uint32_t stayAwakeUntil = 0;
 uint32_t retrySleepAt = 0;
 vistink::UserButtons buttons;
+vistink::PageState pageState;
+vistink::PageInput pageInput;
 vistink::BatteryEstimate latestBattery{-1, false};
 
 uint8_t readButtons() {
@@ -269,12 +272,35 @@ void checkWifi() {
     WiFi.disconnect(true);
 }
 
-bool lastDrawnDigest(vistink::FrameDigest& digest) {
+void loadPageState() {
     Preferences preferences;
-    return preferences.begin(vistink::kSettingsNamespace, true) &&
-           !preferences.getBool(kFramePendingKey, true) &&
-           preferences.getBytesLength(kFrameHashKey) == digest.size() &&
-           preferences.getBytes(kFrameHashKey, digest.data(), digest.size()) == digest.size();
+    if (!preferences.begin(vistink::kSettingsNamespace, true)) return;
+    vistink::PageState saved{};
+    if (preferences.getBytesLength(kPageStateKey) == sizeof(saved) &&
+        preferences.getBytes(kPageStateKey, &saved, sizeof(saved)) == sizeof(saved) && saved.valid()) {
+        pageState = saved;
+    }
+    // A legacy image may have drawn home since the page record was saved.
+    const bool pending = preferences.getBool(kFramePendingKey, true);
+    vistink::FrameDigest legacy{};
+    const bool legacyHome = !pending && preferences.getBytesLength(kFrameHashKey) == legacy.size() &&
+                            preferences.getBytes(kFrameHashKey, legacy.data(), legacy.size()) == legacy.size();
+    pageState.restoreDisplay(pending, legacyHome ? &legacy : nullptr);
+}
+
+bool savePageState(Preferences& preferences, const vistink::PageState& state) {
+    if (std::memcmp(&state, &pageState, sizeof(state)) == 0) return true;
+    if (!preferences.begin(vistink::kSettingsNamespace, false) ||
+        preferences.putBytes(kPageStateKey, &state, sizeof(state)) != sizeof(state)) return false;
+    pageState = state;
+    return true;
+}
+
+bool saveResponseMetadata(const vistink::FramePageResponse& page) {
+    Preferences preferences;
+    auto updated = pageState;
+    updated.accept(page);
+    return savePageState(preferences, updated);
 }
 
 struct PanelBusyCycle {
@@ -403,8 +429,17 @@ uint32_t panelCooldownMs() {
 
 enum class PanelImage { pattern, dashboard, setup, ota };
 
+vistink::ButtonAction sampleButtons();
+
+void queueBusyPageInput(const void* context) {
+    const auto& page = *static_cast<const vistink::FramePageResponse*>(context);
+    pageInput.select(sampleButtons(), page.id, page.legacy ? pageState.order : page.order, millis());
+    delay(10);
+}
+
 bool drawPanel(PanelImage image, const uint8_t* payload = nullptr,
-               const vistink::FrameDigest* digest = nullptr, const SetupPrompt* setup = nullptr) {
+               const vistink::FrameDigest* digest = nullptr, const SetupPrompt* setup = nullptr,
+               const vistink::FramePageResponse* page = nullptr) {
     if (panelCooldownMs()) {
         Serial1.println("Panel update skipped: wait 60 seconds");
         return false;
@@ -420,10 +455,15 @@ bool drawPanel(PanelImage image, const uint8_t* payload = nullptr,
     if (esp_timer_create(&timeoutArgs, &timeout) != ESP_OK) return false;
 
     Preferences preferences;
-    // An interrupted update may have left a different picture on the panel.
-    // Keep the previous digest, but do not advertise it while pending is set.
     if (!preferences.begin(vistink::kSettingsNamespace, false) ||
-        preferences.putBool(kFramePendingKey, true) != 1 ||
+        preferences.putBool(kFramePendingKey, true) != 1) {
+        esp_timer_delete(timeout);
+        return false;
+    }
+    pageState.displayed = vistink::PageId::none;
+    // Rollback firmware can only acknowledge a home hash. A later valid old
+    // home draw will recreate this key before it clears frame_pending.
+    if ((preferences.isKey(kFrameHashKey) && !preferences.remove(kFrameHashKey)) ||
         (image == PanelImage::ota && preferences.putBool(kOtaPromptKey, true) != 1) ||
         esp_timer_start_once(timeout, vistink::kPanelWatchdogTimeoutUs) != ESP_OK) {
         esp_timer_delete(timeout);
@@ -436,6 +476,7 @@ bool drawPanel(PanelImage image, const uint8_t* payload = nullptr,
     spi.begin(7, -1, 9, -1);
     screen.epd2.selectSPI(spi, SPISettings(2000000, MSBFIRST, SPI_MODE0));
     screen.init(0);
+    if (page) screen.epd2.setBusyCallback(queueBusyPageInput, page);
     screen.epd2.refreshed = false;
     screen.firstPage();
     int firstRow = 0;
@@ -451,6 +492,7 @@ bool drawPanel(PanelImage image, const uint8_t* payload = nullptr,
     const bool panelIdle = digitalRead(kPanelBusy) == HIGH;
     if (panelIdle) screen.hibernate();
     screen.end();
+    screen.epd2.setBusyCallback(nullptr);
     esp_timer_stop(timeout);
     esp_timer_delete(timeout);
     wakeState.panelInProgress = false;
@@ -469,10 +511,16 @@ bool drawPanel(PanelImage image, const uint8_t* payload = nullptr,
     Serial1.printf("Panel update returned in %lu ms\n",
                    static_cast<unsigned long>(lastPanelRefresh - start));
 
-    if (!digest) return true;
-    return preferences.putBytes(kFrameHashKey, digest->data(), digest->size()) == digest->size() &&
-           (!preferences.isKey(kOtaPromptKey) || preferences.remove(kOtaPromptKey)) &&
-           preferences.putBool(kFramePendingKey, false) == 1;
+    if (!digest || !page) return true;
+    auto drawn = pageState;
+    drawn.displayed = page->id;
+    drawn.digest = *digest;
+    drawn.accept(*page);
+    if (preferences.putBytes(kPageStateKey, &drawn, sizeof(drawn)) != sizeof(drawn) ||
+        (preferences.isKey(kOtaPromptKey) && !preferences.remove(kOtaPromptKey)) ||
+        preferences.putBool(kFramePendingKey, false) != 1) return false;
+    pageState = drawn;
+    return true;
 }
 
 void showPattern() {
@@ -483,21 +531,26 @@ void showPattern() {
     patternAttempted = drawPanel(PanelImage::pattern);
 }
 
-bool checkFrame(const Measurements& sample) {
+bool checkFrame(const Measurements& sample, bool scheduled) {
     const auto endpoint = frameEndpoint();
     if (!vistink::configured(endpoint)) {
         Serial1.println("Frame endpoint unconfigured");
         return false;
     }
     if (!connectWifi()) return false;
-    vistink::FrameDigest previous{};
-    const auto* acknowledged = lastDrawnDigest(previous) ? &previous : nullptr;
+    vistink::FramePageRequest request{};
+    request.selected = pageState.selected;
+    request.applied = pageState.applied;
+    request.scheduled = scheduled;
+    const auto* acknowledged = pageState.acknowledged(request.selected);
+    if (acknowledged) request.acknowledged = pageState.displayed;
     auto frame = vistink::downloadFrame(endpoint, sample.hasIndoor ? &sample.indoor : nullptr,
-                                        sample.millivolts, sample.battery.percent, acknowledged);
+                                        sample.millivolts, sample.battery.percent, request, acknowledged);
     WiFi.disconnect(true);
 
     using Download = vistink::FrameDownload::Status;
     if (frame.status == Download::unchanged) {
+        if (!saveResponseMetadata(frame.page)) return false;
         Serial1.println("Frame unchanged (204)");
         return true;
     }
@@ -506,14 +559,17 @@ bool checkFrame(const Measurements& sample) {
         return false;
     }
     const auto result = vistink::applyFrame(
-        frame.bytes.get(), vistink::kFrameLength, frame.advertised, acknowledged, vistink::hashFrame,
-        [](const uint8_t* payload, const vistink::FrameDigest& digest) {
-            return drawPanel(PanelImage::dashboard, payload, &digest);
+        frame.bytes.get(), vistink::kFrameLength, frame.advertised, pageState.acknowledged(frame.page.id),
+        vistink::hashFrame, [&frame](const uint8_t* payload, const vistink::FrameDigest& digest) {
+            return drawPanel(PanelImage::dashboard, payload, &digest, nullptr, &frame.page);
         });
     using Result = vistink::FrameResult;
     switch (result) {
         case Result::drawn: Serial1.println("Frame drawn"); return true;
-        case Result::unchanged: Serial1.println("Frame unchanged"); return true;
+        case Result::unchanged:
+            if (!saveResponseMetadata(frame.page)) return false;
+            Serial1.println("Frame unchanged");
+            return true;
         case Result::invalid: Serial1.println("Frame integrity check failed"); return false;
         case Result::displayFailed: Serial1.println("Frame could not be applied"); return false;
     }
@@ -597,13 +653,56 @@ bool otaPower(bool fresh) {
     return enough;
 }
 
-void tryRefresh(const Measurements& sample) {
+void tryRefresh(const Measurements& sample, bool scheduled = false) {
     if (operating && sample.battery.critical) {
         Serial1.println("Frame check deferred due to critical battery voltage");
         return;
     }
-    const bool success = checkFrame(sample);
+    const bool success = checkFrame(sample, scheduled);
     if (operating) wakeState.failures = vistink::recordCheck(wakeState.failures, success);
+}
+
+bool pageInputPending() {
+    return pageInput.target() != vistink::PageId::none || buttons.pending();
+}
+
+bool sleepRetryReady() {
+    return !retrySleepAt || static_cast<int32_t>(millis() - retrySleepAt) >= 0;
+}
+
+void finishPageCheck() {
+    if (!pageInputPending()) sleepUntilNextCheck();
+}
+
+void servicePageInput() {
+    if (buttons.pending() || !pageInput.ready(millis())) return;
+    if (operating && latestBattery.critical) {
+        pageInput.clear();
+        return;
+    }
+    const uint32_t wait = panelCooldownMs();
+    if (wait && (!operating || inMaintenance() || !sleepRetryReady())) return;
+
+    auto selected = pageState;
+    selected.selected = pageInput.target();
+    Preferences preferences;
+    if (!savePageState(preferences, selected)) {
+        Serial1.println("Page selection could not be saved");
+        pageInput.clear();
+        if (operating) wakeState.failures = vistink::recordCheck(wakeState.failures, false);
+        return;
+    }
+    preferences.end();
+
+    if (wait) {
+        wakeState.resumePageCheck = true;
+        sleepFor(static_cast<uint64_t>(wait) * 1000ULL);
+        return;
+    }
+
+    pageInput.clear();
+    wakeState.resumePageCheck = false;
+    tryRefresh(measure());
 }
 
 bool otaPromptPending() {
@@ -619,7 +718,7 @@ void restoreOtaDashboard(const Measurements& sample) {
         }
         tryRefresh(sample);
     }
-    sleepUntilNextCheck();
+    finishPageCheck();
 }
 
 void tryOta() {
@@ -675,12 +774,13 @@ void configureDevice() {
 
     const uint32_t sincePrompt = millis() - lastPanelRefresh;
     if (sincePrompt < kPanelMinimumGapMs) {
-        wakeState.restoreSetupScreen = true;
+        wakeState.resumePageCheck = true;
+        if (pageInputPending()) return;
         sleepFor(static_cast<uint64_t>(kPanelMinimumGapMs - sincePrompt) * 1000ULL);
         return;
     }
     tryRefresh(measure());
-    sleepUntilNextCheck();
+    finishPageCheck();
 }
 
 void reportMeasurements(const Measurements& sample) {
@@ -729,6 +829,7 @@ void setup() {
     reportMeasurements(sample);
 
     loadRuntimeSettings();
+    loadPageState();
     const bool healthy = operating && hasExpectedMemory();
     if (!vistink::confirmRunningOta(healthy)) {
         Serial1.println("Application state could not be confirmed. Use the USB recovery procedure.");
@@ -759,8 +860,9 @@ void setup() {
     }
 
     using Action = vistink::ButtonAction;
-    auto action = Action::none;
+    bool scheduled = wakeCause == ESP_SLEEP_WAKEUP_TIMER;
     if (wakeKeys || (startupKeys & (Keys::green | Keys::center))) {
+        auto action = Action::none;
         do {
             action = sampleButtons();
             if (action != Action::none || !buttons.pending()) break;
@@ -772,7 +874,8 @@ void setup() {
             return;
         }
         if (action == Action::wifiSetup) configureDevice();
-        if (wakeKeys && action != Action::refresh) {
+        if (pageInput.select(action, pageState.selected, pageState.order, millis()) || pageInputPending()) return;
+        if (wakeKeys) {
             // A button wake without a refresh request leaves the previous timer in effect.
             const int64_t remaining = vistink::remainingTimerSleep(wallClockUs(), wakeState.timerDeadlineUs);
             if (remaining != 0) {
@@ -780,19 +883,29 @@ void setup() {
                 else sleepUntilNextCheck();
                 return;
             }
+            scheduled = true;
         }
     }
-    const bool restoreSetupScreen = wakeState.restoreSetupScreen;
-    wakeState.restoreSetupScreen = false;
-    if (action == Action::refresh || restoreSetupScreen || !quietRemaining()) tryRefresh(sample);
-    sleepUntilNextCheck();
+    if (wakeState.resumePageCheck) {
+        pageInput.select(Action::refresh, pageState.selected, pageState.order, millis());
+        return;
+    }
+    if (!quietRemaining()) tryRefresh(sample, scheduled);
+    finishPageCheck();
 }
 
 void loop() {
     using Action = vistink::ButtonAction;
-    switch (sampleButtons()) {
-        case Action::none: break;
-        case Action::refresh: tryRefresh(measure()); break;
+    const auto action = sampleButtons();
+    switch (action) {
+        case Action::none:
+            break;
+        case Action::refresh:
+        case Action::previous:
+        case Action::next:
+        case Action::home:
+            pageInput.select(action, pageState.selected, pageState.order, millis());
+            break;
         case Action::maintenance:
             if (!latestBattery.critical && !inMaintenance()) startMaintenance();
             break;
@@ -803,14 +916,14 @@ void loop() {
     if (Serial1.available()) {
         const int command = Serial1.read();
         if (command == 'p' && (!operating || !measure().battery.critical)) showPattern();
-        if (command == 'f') tryRefresh(measure());
+        if (command == 'f') pageInput.select(Action::refresh, pageState.selected, pageState.order, millis());
         if (command == 'u') tryOta();
         if (command == 'c' && (!operating || inMaintenance()) && vistink::provisionDeviceOverUsb()) {
             loadRuntimeSettings();
         }
     }
-    if (operating && !inMaintenance() && !buttons.pending() &&
-        (!retrySleepAt || static_cast<int32_t>(millis() - retrySleepAt) >= 0)) {
+    servicePageInput();
+    if (operating && !inMaintenance() && !pageInputPending() && sleepRetryReady()) {
         sleepUntilNextCheck();
     }
     delay(20);

@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fixtureDashboard } from "../fixtures/frame.ts";
+import { fixtureMarketDetail } from "../fixtures/market-detail.ts";
 import { framePayload, sha256 } from "../src/frame.ts";
+import {
+  defaultPageConfig,
+  defaultPageOrder,
+  marketPageId,
+  type PageConfig,
+} from "../src/pages.ts";
 import { readTelemetrySteps } from "../src/render/telemetry-view.ts";
 import {
   frameApp,
@@ -34,15 +41,33 @@ function harness(steps?: string) {
   let failed = false;
   let generation: string | null = null;
   let samePixels = false;
+  let quoteShift = 0;
+  let pages = defaultPageConfig;
   const services: FrameServices = {
     deviceTokens,
     now: () => new Date(timestamp),
-    buildDashboard: async (data, now) =>
-      fixtureDashboard(data, now, readTelemetrySteps(steps)),
+    buildDashboard: async (data, now) => {
+      const model = fixtureDashboard(data, now, readTelemetrySteps(steps));
+      const nikkei = model.market.nikkei;
+      if ("items" in nikkei)
+        nikkei.items = {
+          ...nikkei.items,
+          quoteAt: nikkei.items.quoteAt + quoteShift,
+        };
+      return model;
+    },
     allowed: async () => !limited,
-    read: async (id) => cache.get(id) ?? null,
-    write: async (id, stored) => {
-      cache.set(id, stored);
+    buildMarketDetail: async (data, now, page, position) =>
+      fixtureMarketDetail(
+        fixtureDashboard(data, now),
+        marketPageId(page),
+        position,
+      ),
+    pageConfig: async () => pages,
+    read: async (id, page) =>
+      cache.get(page && page !== "home" ? id + ":" + page : id) ?? null,
+    write: async (id, stored, page) => {
+      cache.set(page && page !== "home" ? id + ":" + page : id, stored);
     },
     frameRefreshGeneration: async () => generation,
     render: async (html) => {
@@ -54,11 +79,19 @@ function harness(steps?: string) {
     },
   };
   function request(
-    options: { id?: string; token?: string | null; body?: string } = {},
+    options: {
+      id?: string;
+      token?: string | null;
+      body?: string;
+      query?: string;
+    } = {},
   ) {
     const token = options.token === undefined ? tokenA : options.token;
     return frameApp.request(
-      "https://localhost/v1/devices/" + (options.id ?? "alpha") + "/frame",
+      "https://localhost/v1/devices/" +
+        (options.id ?? "alpha") +
+        "/frame" +
+        (options.query ?? ""),
       {
         method: "POST",
         headers: {
@@ -77,6 +110,9 @@ function harness(steps?: string) {
     setTime: (value: string) => {
       timestamp = value;
     },
+    shiftQuoteTime: (milliseconds: number) => {
+      quoteShift = milliseconds;
+    },
     limit: () => {
       limited = true;
     },
@@ -91,6 +127,9 @@ function harness(steps?: string) {
     },
     keepPixels: () => {
       samePixels = true;
+    },
+    setPages: (settings: PageConfig) => {
+      pages = settings;
     },
   };
 }
@@ -124,11 +163,76 @@ test("renders once and returns 204 only for the cached, matching frame digest", 
   assert.match(h.rendered[0], /2026\/12\/02 20:00/);
 });
 
+test("a timestamp-only market update does not render or repaint", async () => {
+  const h = harness();
+  const first = await h.request();
+  assert.equal(first.status, 200);
+  const digest = await sha256(await first.arrayBuffer());
+  h.shiftQuoteTime(60_000);
+  const next = await h.request({
+    body: JSON.stringify({ ...observation, last_frame_sha256: digest }),
+  });
+  assert.equal(next.status, 204);
+  assert.equal(h.rendered.length, 1);
+});
+
+test("page-aware 204 requires the actually displayed page even with identical pixels", async () => {
+  const h = harness();
+  h.keepPixels();
+  const first = await h.request({ query: "?page=nikkei" });
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get("X-Frame-Page"), "nikkei");
+  assert.equal(
+    first.headers.get("X-Vistink-Page-Order"),
+    defaultPageOrder.join(","),
+  );
+  const digest = await sha256(await first.arrayBuffer());
+  const body = JSON.stringify({ ...observation, last_frame_sha256: digest });
+  const same = await h.request({
+    query: "?page=nikkei&displayed=nikkei",
+    body,
+  });
+  assert.equal(same.status, 204);
+  assert.equal(same.headers.get("X-Frame-Page"), "nikkei");
+  const switched = await h.request({
+    query: "?page=vix&displayed=nikkei",
+    body,
+  });
+  assert.equal(switched.status, 200);
+  assert.equal(switched.headers.get("X-Frame-SHA256"), digest);
+  assert.equal(switched.headers.get("X-Frame-Page"), "vix");
+  assert.deepEqual([...h.cache.keys()], ["alpha:nikkei", "alpha:vix"]);
+  assert.equal((await h.request({ query: "?page=unknown" })).status, 422);
+});
+
+test("a queued Studio page applies to the new client only and its acknowledgement is idempotent", async () => {
+  const h = harness();
+  const revision = "094fe80a-1523-4bfb-a294-2132da1601b0";
+  h.setPages({
+    ...defaultPageConfig,
+    homeOnSchedule: true,
+    command: { page: "vix", revision },
+  });
+  const legacy = await h.request();
+  assert.equal(legacy.status, 200);
+  assert.equal(legacy.headers.get("X-Frame-Page"), null);
+  const selected = await h.request({ query: "?page=nikkei&schedule=1" });
+  assert.equal(selected.headers.get("X-Frame-Page"), "vix");
+  assert.equal(selected.headers.get("X-Vistink-Page-Selection"), revision);
+  const user = await h.request({ query: "?page=nikkei&applied=" + revision });
+  assert.equal(user.headers.get("X-Frame-Page"), "nikkei");
+  assert.equal(user.headers.get("X-Vistink-Page-Selection"), null);
+  const scheduled = await h.request({
+    query: "?page=vix&schedule=1&applied=" + revision,
+  });
+  assert.equal(scheduled.headers.get("X-Frame-Page"), "home");
+});
+
 test("uses configured temperature steps consistently in the displayed frame and change detection", async () => {
   const h = harness('{"temperatureC":2}');
   const first = await h.request();
   assert.equal(first.status, 200);
-  assert.match(h.rendered[0], /室温<strong>22\.0°C<\/strong>/);
+  assert.match(h.rendered[0], /室温<strong class="red">22\.0°C<\/strong>/);
   const requestTemperature = (temperature_c: number) =>
     h.request({
       body: JSON.stringify({
@@ -140,7 +244,7 @@ test("uses configured temperature steps consistently in the displayed frame and 
   assert.equal((await requestTemperature(22.9)).status, 204);
   assert.equal(h.rendered.length, 1);
   assert.equal((await requestTemperature(23.1)).status, 200);
-  assert.match(h.rendered[1], /室温<strong>24\.0°C<\/strong>/);
+  assert.match(h.rendered[1], /室温<strong class="red">24\.0°C<\/strong>/);
 });
 
 test("repairs changed cached bytes before acknowledging a match without advancing the display time", async () => {

@@ -9,7 +9,19 @@ import {
   verifiedFramePayload,
 } from "../frame.ts";
 import { dashboardHtml } from "../render/dashboard.ts";
+import {
+  marketDetailHtml,
+  type MarketDetail,
+} from "../render/market-detail.ts";
 import type { Dashboard } from "../render/model.ts";
+import {
+  defaultPageConfig,
+  pageRequest,
+  targetPage,
+  type MarketPageId,
+  type PageConfig,
+  type PageId,
+} from "../pages.ts";
 import {
   readLocation,
   type LocationResult,
@@ -30,12 +42,19 @@ export interface FrameServices {
   deviceTokens?: string;
   now(): Date;
   buildDashboard(telemetry: Telemetry, now: Date): Promise<Dashboard>;
+  buildMarketDetail?(
+    telemetry: Telemetry,
+    now: Date,
+    page: MarketPageId,
+    position: number,
+  ): Promise<MarketDetail>;
   allowed(id: string): Promise<boolean>;
-  read(id: string): Promise<StoredFrame | null>;
-  write(id: string, stored: StoredFrame): Promise<void>;
+  read(id: string, page?: PageId): Promise<StoredFrame | null>;
+  write(id: string, stored: StoredFrame, page?: PageId): Promise<void>;
   render(html: string): Promise<Uint8Array>;
   studio?: StudioServices;
-  frameRefreshGeneration?(id: string): Promise<string | null>;
+  frameRefreshGeneration?(id: string, page: PageId): Promise<string | null>;
+  pageConfig?(id: string): Promise<PageConfig>;
   firmware?: FirmwareAssets;
   location?: {
     tokenHash: string;
@@ -157,14 +176,35 @@ frameApp.post("/v1/devices/:id/frame", async (context) => {
   try {
     const rejected = await deviceAccess(context, id);
     if (rejected) return rejected;
+    const requested = pageRequest(new URL(context.req.url).searchParams);
+    if (!requested) return context.json({ error: "invalid_page" }, 422);
     const telemetry = await readTelemetry(context.req.raw);
     if (!telemetry) return context.json({ error: "invalid_telemetry" }, 422);
 
     const now = service.now();
-    const [dashboard, generation] = await Promise.all([
-      service.buildDashboard(telemetry, now),
-      service.frameRefreshGeneration?.(id),
+    const config =
+      (!requested.legacy && (await service.pageConfig?.(id))) ||
+      defaultPageConfig;
+    const { page, revision } = targetPage(requested, config);
+    const [model, generation] = await Promise.all([
+      page === "home"
+        ? service.buildDashboard(telemetry, now)
+        : service.buildMarketDetail?.(
+            telemetry,
+            now,
+            page,
+            config.order.indexOf(page) + 1,
+          ),
+      service.frameRefreshGeneration?.(id, page),
     ]);
+    if (!model) return context.json({ error: "unavailable" }, 503);
+    const makeHtml = (renderedAt: string, semantic: boolean) =>
+      "weather" in model
+        ? dashboardHtml({ ...model, renderedAt })
+        : marketDetailHtml(
+            { ...model, renderedAt },
+            { includeFetchTimes: !semantic },
+          );
     const day = jstDate(now);
     const canonicalTime = new Date(day + "T00:00:00+09:00").toISOString();
     // Includes displayed content and the layout. The local raster pipeline
@@ -172,9 +212,9 @@ frameApp.post("/v1/devices/:id/frame", async (context) => {
     const semanticSha256 = await sha256(
       "noto-jp-c2f3b4d/raster-v2\n" +
         (generation ? generation + "\n" : "") +
-        dashboardHtml({ ...dashboard, renderedAt: canonicalTime }),
+        makeHtml(canonicalTime, true),
     );
-    let frame = await service.read(id);
+    let frame = await service.read(id, page);
     if (
       !frame ||
       frame.semanticSha256 !== semanticSha256 ||
@@ -186,9 +226,9 @@ frameApp.post("/v1/devices/:id/frame", async (context) => {
         frame?.semanticSha256 === semanticSha256
           ? recoverRenderTime(frame.renderedAt, now, day)
           : undefined;
-      const renderedAt = previousTime ?? dashboard.renderedAt;
+      const renderedAt = previousTime ?? model.renderedAt;
       const bytes = encodeFrame(
-        await service.render(dashboardHtml({ ...dashboard, renderedAt })),
+        await service.render(makeHtml(renderedAt, false)),
       ).buffer;
       frame = {
         bytes,
@@ -196,18 +236,24 @@ frameApp.post("/v1/devices/:id/frame", async (context) => {
         frameSha256: await sha256(bytes),
         renderedAt,
       };
-      await service.write(id, frame);
+      await service.write(id, frame, page);
     }
-    if (telemetry.last_frame_sha256 === frame.frameSha256)
-      return context.body(null, 204);
-    return new Response(frame.bytes, {
-      headers: {
-        "Content-Type": "application/octet-stream",
-        "Content-Length": String(frameLength),
-        "X-Frame-Format": frameFormat,
-        "X-Frame-SHA256": frame.frameSha256,
-      },
-    });
+    const headers = new Headers();
+    if (!requested.legacy) {
+      headers.set("X-Frame-Page", page);
+      headers.set("X-Vistink-Page-Order", config.order.join(","));
+      if (revision) headers.set("X-Vistink-Page-Selection", revision);
+    }
+    if (
+      requested.displayed === page &&
+      telemetry.last_frame_sha256 === frame.frameSha256
+    )
+      return new Response(null, { status: 204, headers });
+    headers.set("Content-Type", "application/octet-stream");
+    headers.set("Content-Length", String(frameLength));
+    headers.set("X-Frame-Format", frameFormat);
+    headers.set("X-Frame-SHA256", frame.frameSha256);
+    return new Response(frame.bytes, { headers });
   } catch {
     return context.json({ error: "unavailable" }, 503);
   }

@@ -1,5 +1,5 @@
 import { calendarDate, jstDate } from "../jst.ts";
-import type { ForecastDay, WeatherIcon, WeatherView } from "../render/model.ts";
+import type { WeatherIcon, WeatherView } from "../render/model.ts";
 import {
   isObject,
   nullableNumber,
@@ -16,7 +16,7 @@ export interface WeatherData {
     wind: number | null;
   };
   hourly: { end: number; chance: number | null }[];
-  daily: ForecastDay[];
+  daily: { date: string; high: number | null; low: number | null }[];
 }
 
 const conditions: Record<number, [WeatherIcon, string]> = {
@@ -90,13 +90,15 @@ export async function getForecast(
     latitude: String(location.latitude),
     longitude: String(location.longitude),
     timezone: "Asia/Tokyo",
-    forecast_days: "8",
+    // The current cache can cross midnight before the next refresh.
+    forecast_days: "2",
+    forecast_hours: "8",
     timeformat: "iso8601",
     temperature_unit: "celsius",
     wind_speed_unit: "ms",
     current: "temperature_2m,weather_code,wind_speed_10m,is_day",
     hourly: "precipitation_probability",
-    daily: "weather_code,temperature_2m_max,temperature_2m_min",
+    daily: "temperature_2m_max,temperature_2m_min",
   }).toString();
   const raw = await providerJson(fetcher, url, 32 * 1024);
   if (
@@ -110,15 +112,15 @@ export async function getForecast(
     throw new Error("Invalid Open-Meteo response");
   }
   const { current, hourly, daily } = raw;
-  const hours = series(hourly, "time", 192);
-  const chances = series(hourly, "precipitation_probability", 192);
-  const days = series(daily, "time", 8);
-  const highs = series(daily, "temperature_2m_max", 8);
-  const lows = series(daily, "temperature_2m_min", 8);
-  const codes = series(daily, "weather_code", 8);
+  const hours = series(hourly, "time", 8);
+  const chances = series(hourly, "precipitation_probability", 8);
+  const days = series(daily, "time", 2);
+  const highs = series(daily, "temperature_2m_max", 2);
+  const lows = series(daily, "temperature_2m_min", 2);
   if (
     hours.length !== chances.length ||
-    [highs, lows, codes].some((items) => items.length !== days.length)
+    highs.length !== days.length ||
+    lows.length !== days.length
   ) {
     throw new Error("Mismatched Open-Meteo series");
   }
@@ -141,7 +143,6 @@ export async function getForecast(
       if (!calendarDate(date)) throw new Error("Invalid Open-Meteo date");
       return {
         date,
-        icon: wmo(nullableNumber(codes[index], 0, 99)).icon,
         high: nullableNumber(highs[index], -100, 80),
         low: nullableNumber(lows[index], -100, 80),
       };
@@ -166,9 +167,6 @@ export function presentWeather(data: WeatherData, now: Date): WeatherView {
     high: today?.high ?? null,
     low: today?.low ?? null,
     rainChance: hour?.chance ?? null,
-    forecast: data.daily.filter(
-      (entry) => entry.date > day && entry.date <= jstDate(now, 7),
-    ),
     source: "Open-Meteo",
   };
 }

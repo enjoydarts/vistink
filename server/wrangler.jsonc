@@ -7,6 +7,7 @@
   "rules": [{ "type": "Data", "globs": ["**/*.woff2"], "fallthrough": true }],
   "workers_dev": false,
   "preview_urls": false,
+  "triggers": { "crons": ["0 * * * *", "0 23 * * *"] },
   "observability": {
     "enabled": false,
   },
@@ -15,6 +16,10 @@
     "VISTINK_RENDERER_PORT": "8788",
     "VISTINK_OPEN_METEO": "disabled",
     "VISTINK_REVERSE_GEOCODER": "disabled",
+    "VISTINK_EODHD": "disabled",
+    "VISTINK_EODHD_DAILY": "disabled",
+    "VISTINK_EODHD_HISTORY": "disabled",
+    "VISTINK_EODHD_LOW_BALANCE": "10000",
     "VISTINK_TELEMETRY_STEPS": "{}",
     "VISTINK_CYCRIO_ORIGIN": "https://api.cycrio.com",
     "VISTINK_STUDIO_ORIGIN": "",
@@ -37,9 +42,15 @@
     },
   ],
   "durable_objects": {
-    "bindings": [{ "name": "VISTINK_HOME", "class_name": "HomeObject" }],
+    "bindings": [
+      { "name": "VISTINK_HOME", "class_name": "HomeObject" },
+      { "name": "VISTINK_MARKET", "class_name": "MarketObject" },
+    ],
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["HomeObject"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["HomeObject"] },
+    { "tag": "v2-market", "new_sqlite_classes": ["MarketObject"] },
+  ],
   "ratelimits": [
     {
       "name": "VISTINK_LOCATION_LIMIT",
@@ -57,6 +68,7 @@
       "name": "vistink-server-staging",
       "workers_dev": true,
       "preview_urls": false,
+      "triggers": { "crons": [] },
       "browser": { "binding": "VISTINK_BROWSER" },
       "vars": {
         "VISTINK_DATA_MODE": "fixture",

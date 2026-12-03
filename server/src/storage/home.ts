@@ -5,13 +5,11 @@ import {
   type LocationResult,
   type LocationUpdate,
 } from "../location.ts";
-import type { FxRate } from "../providers/frankfurter.ts";
 import type { WeatherData } from "../providers/open-meteo.ts";
 import type { Renewal, Section } from "../render/model.ts";
 
 interface Sources {
   weather: WeatherData;
-  fx: FxRate;
   cycrio: Renewal[];
   geocode: { label: string | null };
 }
@@ -35,12 +33,11 @@ export interface Home {
   sources: { [Key in Source]: Cached<Sources[Key]> };
 }
 
-const keys = ["weather", "fx", "cycrio", "geocode"] as const;
+const keys = ["weather", "cycrio", "geocode"] as const;
 const minute = 60_000;
 const hour = 60 * minute;
 const expiry = {
   weather: { fresh: 30 * minute, limit: 6 * hour },
-  fx: { fresh: hour, limit: 7 * 24 * hour },
   cycrio: { fresh: hour, limit: 24 * hour },
   geocode: { fresh: 24 * hour, limit: 7 * 24 * hour },
 };
@@ -56,7 +53,6 @@ export function emptyHome(): Home {
     cycrioIdentity: null,
     sources: {
       weather: empty(),
-      fx: empty(),
       cycrio: empty(),
       geocode: empty(),
     },
@@ -119,6 +115,20 @@ export function presentCache<T>(
   };
 }
 
+export function locationLabel(home: Home, now: number, geocode: boolean) {
+  const location = home.location;
+  if (!location) return null;
+  if (!isCurrentLocation(location, now)) return "滞在先";
+  if (location.label) return location.label;
+  const automatic = geocode
+    ? presentCache(home.sources.geocode, "geocode", now)
+    : null;
+  return (
+    (automatic && "items" in automatic ? automatic.items.label : null) ??
+    "滞在先"
+  );
+}
+
 export function reserveSources(
   home: Home,
   now: number,
@@ -171,17 +181,8 @@ function finish<T>(
 }
 
 export function finishSources(home: Home, now: number, updates: SourceUpdates) {
-  const previous = home.sources.fx.value?.observedAt;
-  const observedAt = updates.fx?.value?.observedAt;
-  const fx =
-    observedAt &&
-    observedAt <= jstDate(new Date(now)) &&
-    (!previous || observedAt >= previous)
-      ? updates.fx
-      : undefined;
   return [
     finish(home.sources.weather, now, updates.weather),
-    finish(home.sources.fx, now, fx),
     finish(home.sources.cycrio, now, updates.cycrio),
     finish(home.sources.geocode, now, updates.geocode),
   ].some(Boolean);

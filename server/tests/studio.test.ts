@@ -205,3 +205,76 @@ test("requires a same-origin admin POST to change location or request a refresh"
   assert.deepEqual(h.refreshes, [device]);
   assert.equal(h.renders(), 0);
 });
+
+test("Studio keeps selected page and ordering settings behind same-origin admin access", async () => {
+  const h = await harness();
+  const studio = h.services.studio!;
+  const changes: string[] = [];
+  studio.pages = {
+    read: async () => ({
+      order: ["home", "nikkei", "sp500", "nasdaq", "sox", "vix", "usdjpy"],
+      homeOnSchedule: false,
+    }),
+    select: async (id, page) => {
+      changes.push(id, page);
+    },
+    update: async (id, settings) => {
+      changes.push(
+        id,
+        settings.order.join(","),
+        String(settings.homeOnSchedule),
+      );
+    },
+  };
+  let viewedPage: string | undefined;
+  h.services.read = async (_id, page) => {
+    viewedPage = page;
+    return h.stored;
+  };
+  const selected = await h.request(origin + preview + "?page=vix", {
+    headers: access,
+  });
+  assert.equal(selected.status, 200);
+  assert.equal(viewedPage, "vix");
+  const html = await selected.text();
+  assert.match(html, /定期更新時にホームに戻る/);
+  assert.match(html, /次回通信で VIX を表示/);
+  assert.equal(h.renders(), 0);
+  const post = (action: string, body: string, source = origin) =>
+    h.request(origin + preview + action, {
+      method: "POST",
+      headers: {
+        ...access,
+        origin: source,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body,
+    });
+  assert.equal(
+    (await post("/page", "page=vix", "https://invalid.example")).status,
+    403,
+  );
+  assert.equal((await post("/page", "page=bad")).status, 422);
+  assert.equal(
+    (await post("/page-order", "order=home&order=home")).status,
+    422,
+  );
+  assert.deepEqual(changes, []);
+  const command = await post("/page", "page=vix");
+  assert.equal(command.status, 303);
+  assert.match(command.headers.get("Location") ?? "", /saved=page&page=vix/);
+  const ordered = "vix,home,nikkei,sp500,nasdaq,sox,usdjpy";
+  assert.equal(
+    (
+      await post(
+        "/page-order",
+        ordered
+          .split(",")
+          .map((id) => "order=" + id)
+          .join("&") + "&homeOnSchedule=1",
+      )
+    ).status,
+    303,
+  );
+  assert.deepEqual(changes, [device, "vix", device, ordered, "true"]);
+});

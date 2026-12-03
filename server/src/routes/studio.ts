@@ -4,6 +4,21 @@ import { registeredDeviceIds } from "../auth/device.ts";
 import { readBounded } from "../body.ts";
 import { verifiedFramePayload } from "../frame.ts";
 import { locationFields, type LocationUpdate } from "../location.ts";
+import { marketIds, marketInstruments, type MarketId } from "../market.ts";
+import type {
+  MarketFailure,
+  MarketHistoryEntry,
+  MarketSnapshot,
+} from "../market-refresh.ts";
+import { presentMarket } from "../market-view.ts";
+import {
+  defaultPageOrder,
+  isPageId,
+  marketPageId,
+  pageConfig,
+  type PageConfig,
+  type PageId,
+} from "../pages.ts";
 import { height, width } from "../render/dashboard.ts";
 import { palette } from "../render/palette.ts";
 import type { FrameServices } from "./frame.ts";
@@ -12,11 +27,20 @@ export interface StudioServices {
   origin: string;
   openMeteoEnabled?: boolean;
   reverseGeocodingEnabled?: boolean;
+  market?(): Promise<MarketSnapshot | null>;
+  marketBudget?(): Promise<MarketSnapshot["budget"] | null>;
+  marketHistory?(id: MarketId): Promise<MarketHistoryEntry | null>;
+  refreshMarketUsage?(): Promise<void>;
   verify(assertion: string): Promise<boolean>;
   allowed(): Promise<boolean>;
   locationObservedAt(): Promise<number | null>;
   updateLocation(update: LocationUpdate): Promise<void>;
-  requestRefresh(id: string): Promise<void>;
+  requestRefresh(id: string, page?: PageId): Promise<void>;
+  pages?: {
+    read(id: string): Promise<PageConfig>;
+    update(id: string, config: PageConfig): Promise<void>;
+    select(id: string, page: PageId): Promise<void>;
+  };
 }
 
 type StudioEnv = {
@@ -64,6 +88,16 @@ function studioService(context: StudioContext) {
 
 function previewPath(id: string) {
   return "/v1/devices/" + encodeURIComponent(id) + "/preview";
+}
+
+function pageLabel(page: PageId) {
+  if (page === "home") return "ホーム";
+  if (page === "nasdaq") return "NASDAQ総合";
+  return marketInstruments[marketPageId(page)].name;
+}
+
+function studioPage(query: string | undefined): PageId | null {
+  return query === undefined ? "home" : isPageId(query) ? query : null;
 }
 
 function studioResponse(context: StudioContext) {
@@ -130,10 +164,24 @@ function layout(nonce: string, content: ReturnType<typeof html>) {
           gap: 0.65rem 1rem;
           grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
         }
+        .market-table {
+          overflow-x: auto;
+        }
+        .market-table table {
+          width: 100%;
+          border-collapse: collapse;
+          white-space: nowrap;
+        }
+        .market-table :is(th, td) {
+          padding: 0.25rem 0.65rem 0.25rem 0;
+          text-align: left;
+          border-bottom: 1px solid #d9d9ce;
+        }
         label {
           display: block;
         }
         input,
+        select,
         button {
           font: inherit;
           box-sizing: border-box;
@@ -144,6 +192,10 @@ function layout(nonce: string, content: ReturnType<typeof html>) {
         input {
           display: block;
           width: 100%;
+        }
+        input[type="checkbox"] {
+          display: inline;
+          width: auto;
         }
         button {
           margin-top: 0.7rem;
@@ -167,11 +219,206 @@ function layout(nonce: string, content: ReturnType<typeof html>) {
     </html>`;
 }
 
+function marketError(error: MarketFailure | "missing" | "older" | null) {
+  if (!error) return "";
+  return {
+    auth: "キーまたは利用権限を確認してください",
+    balance: "利用枠を使い切りました",
+    "rate-limit": "EODHDの呼び出し制限により待機中",
+    transient: "通信またはEODHDの一時障害",
+    invalid: "EODHDの応答が無効",
+    missing: "応答に銘柄のデータがありません",
+    older: "以前より古い価格時点を受信",
+  }[error];
+}
+
+function marketPanel(
+  snapshot: MarketSnapshot | null,
+  now: number,
+  usageAction: string | undefined,
+  history: MarketHistoryEntry | null | undefined,
+  currentBudget: MarketSnapshot["budget"] | null | undefined,
+) {
+  const view = presentMarket(snapshot, now);
+  const usage = snapshot?.usage;
+  const account = usage?.data;
+  const utcDate = new Date(now).toISOString().slice(0, 10);
+  const budget = currentBudget ?? snapshot?.budget;
+  const dateTime = (milliseconds: number | null | undefined) =>
+    milliseconds == null ? "—" : locationClock.format(milliseconds);
+  const warnings = {
+    "stale-day": "使用量は前回の日次枠の値です。",
+    "low-balance": "追加コールの残高が設定した閾値を下回りました。",
+    "shared-usage": "アカウントの消費がVistinkの予約消費を上回っています。",
+  };
+  return html`
+    <section aria-labelledby="market-heading">
+      <h2 id="market-heading">市場データ</h2>
+      <p>
+        <a href="https://eodhd.com/">EODHD</a> ・ 最終処理
+        ${dateTime(snapshot?.refreshedAt || null)}
+      </p>
+      ${
+        snapshot
+          ? html`
+              <div
+                class="market-table"
+                tabindex="0"
+                role="region"
+                aria-label="取得状況"
+              >
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">銘柄</th>
+                      <th scope="col">取得日時</th>
+                      <th scope="col">価格時点</th>
+                      <th scope="col">種別</th>
+                      <th scope="col">市場</th>
+                      <th scope="col">状態</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${marketIds.map((id) => {
+                      const entry = snapshot.quotes[id];
+                      const item = view[id];
+                      const quote = "items" in item ? item.items : null;
+                      const marketState = quote
+                        ? {
+                            open: "取引時間内",
+                            closed: "休場",
+                            unknown: "不明",
+                          }[quote.marketState]
+                        : "—";
+                      const quoteAt =
+                        quote?.kind === "daily"
+                          ? new Date(quote.quoteAt).toISOString().slice(0, 10)
+                          : dateTime(quote?.quoteAt);
+                      const status =
+                        item.status === "ready"
+                          ? "取得済み"
+                          : item.status === "stale"
+                            ? "古い情報"
+                            : "未取得";
+                      return html`
+                        <tr>
+                          <th scope="row">${marketInstruments[id].symbol}</th>
+                          <td>${dateTime(entry.fetchedAt)}</td>
+                          <td>${quoteAt}</td>
+                          <td>
+                            ${quote ? (quote.kind === "daily" ? "日次終値" : "遅延値") : "—"}
+                          </td>
+                          <td>${marketState}</td>
+                          <td>${status} ${marketError(entry.error)}</td>
+                        </tr>
+                      `;
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            `
+          : html`<p>市場データはまだ取得されていません。</p>`
+      }
+      ${snapshot?.failure ? html`<p role="status">${marketError(snapshot.failure)}</p>` : ""}
+      ${
+        budget
+          ? html`
+              <p>
+                Vistinkの予約消費（UTC ${budget.day}） 通常
+                ${budget.normalUnits} / 150 ・予備 ${budget.reserveUnits} / 12
+                コール
+              </p>
+            `
+          : ""
+      }
+      ${
+        account
+          ? html`
+              <p>
+                アカウント全体の消費
+                ${account.apiRequests.toLocaleString("ja-JP")} /
+                ${account.dailyRateLimit.toLocaleString("ja-JP")} コール （UTC
+                ${account.apiRequestsDate}
+                ${account.apiRequestsDate < utcDate ? "・前回の日次枠" : ""}）
+                ・追加残高 ${account.extraLimit.toLocaleString("ja-JP")} コール
+              </p>
+              <p>残高の取得日時 ${dateTime(usage?.observedAt)}</p>
+            `
+          : ""
+      }
+      ${usage?.warnings.filter((warning) => warning !== "stale-day").map((warning) => html`<p role="status">${warnings[warning]}</p>`) ?? ""}
+      ${usage?.failure ? html`<p role="status">残高取得 ${marketError(usage.failure)}</p>` : ""}
+      ${
+        history !== undefined
+          ? html`<p>
+              選択ページの日次履歴 最終取引日 ${history?.lastTradingDate ?? "—"}
+              ・取得日時 ${dateTime(history?.fetchedAt)}
+              ${history?.status === "stale" ? "・古い情報" : ""}
+              ${history?.error ? marketError(history.error) : ""}
+            </p>`
+          : ""
+      }
+      ${usageAction ? html`<form method="post" action="${usageAction}"><button>使用量を確認</button></form>` : ""}
+    </section>
+  `;
+}
+
+function pageControls(path: string, page: PageId, config: PageConfig) {
+  return html`
+    <section aria-labelledby="pages-heading">
+      <h2 id="pages-heading">端末のページ</h2>
+      <form method="get" action="${path}">
+        <label for="preview-page">プレビューするページ</label>
+        <select id="preview-page" name="page">
+          ${config.order.map((item) => html`<option value="${item}" ${item === page ? "selected" : ""}>${pageLabel(item)}</option>`)}
+        </select>
+        <button>保存済み画像を表示</button>
+      </form>
+      <form method="post" action="${path}/page">
+        <input type="hidden" name="page" value="${page}" />
+        <button>次回通信で ${pageLabel(page)} を表示</button>
+      </form>
+      <details>
+        <summary>切替順と定期更新の設定</summary>
+        <form method="post" action="${path}/page-order">
+          <div class="coordinates">
+            ${config.order.map(
+              (selected, index) => html`
+                <label
+                  >${index + 1}番目
+                  <select name="order">
+                    ${defaultPageOrder.map((item) => html`<option value="${item}" ${item === selected ? "selected" : ""}>${pageLabel(item)}</option>`)}
+                  </select>
+                </label>
+              `,
+            )}
+          </div>
+          <label
+            ><input
+              type="checkbox"
+              name="homeOnSchedule"
+              value="1"
+              ${config.homeOnSchedule ? "checked" : ""}
+            />
+            定期更新時にホームに戻る</label
+          >
+          <button>ページ設定を保存</button>
+        </form>
+      </details>
+    </section>
+  `;
+}
+
 function previewPage(
   context: StudioContext,
   id: string,
   payload: Uint8Array | null,
   observedAt: number | null | undefined,
+  market: MarketSnapshot | null | undefined,
+  page: PageId,
+  config: PageConfig | undefined,
+  history: MarketHistoryEntry | null | undefined,
+  currentBudget: MarketSnapshot["budget"] | null | undefined,
 ) {
   const nonce = studioResponse(context);
   const path = previewPath(id);
@@ -182,13 +429,20 @@ function previewPage(
       ? "地点を保存しました。"
       : saved === "refresh"
         ? "次回のフレーム取得で再生成します。"
-        : null;
+        : saved === "market-usage"
+          ? "使用量の確認結果は、市場データ欄の取得日時と取得状況に表示されます。"
+          : saved === "page"
+            ? "端末の次回通信時に表示するページを指定しました。"
+            : saved === "page-order"
+              ? "ページ設定を保存しました。"
+              : null;
   return context.html(
     layout(
       nonce,
       html`
         <p><a href="/">端末一覧</a> / ${id}</p>
         ${message ? html`<p role="status">${message}</p>` : ""}
+        ${config ? pageControls(path, page, config) : ""}
         <section aria-labelledby="frame-heading">
           <h2 id="frame-heading">最新生成フレーム</h2>
           ${
@@ -247,10 +501,14 @@ function previewPage(
                 `
               : html`<p>次回のフレーム取得後にプレビューを表示します。</p>`
           }
-          <form method="post" action="${path}/refresh">
+          <form
+            method="post"
+            action="${path}/refresh${page === "home" ? "" : "?page=" + page}"
+          >
             <button>次回取得時に再生成</button>
           </form>
         </section>
+        ${market !== undefined ? marketPanel(market, context.env.now().getTime(), context.var.studio.refreshMarketUsage ? path + "/market-usage" : undefined, history, currentBudget) : ""}
         <section aria-labelledby="location-heading">
           <h2 id="location-heading">滞在先の変更</h2>
           <p>
@@ -336,26 +594,84 @@ studioApp.use("/v1/devices/:id/preview/*", async (context, next) => {
 
 studioApp.get("/v1/devices/:id/preview", async (context) => {
   const id = context.req.param("id");
-  const [frame, observedAt] = await Promise.all([
-    context.env.read(id),
-    context.var.studio.locationObservedAt().catch(() => undefined),
-  ]);
+  const page = studioPage(context.req.query("page"));
+  if (!page) return context.json({ error: "invalid_page" }, 422);
+  const [frame, observedAt, market, config, history, budget] =
+    await Promise.all([
+      context.env.read(id, page),
+      context.var.studio.locationObservedAt().catch(() => undefined),
+      context.var.studio.market?.().catch(() => null),
+      context.var.studio.pages?.read(id),
+      page === "home"
+        ? undefined
+        : context.var.studio
+            .marketHistory?.(marketPageId(page))
+            .catch(() => null),
+      context.var.studio.marketBudget?.().catch(() => null),
+    ]);
   const payload = frame
     ? await verifiedFramePayload(frame.bytes, frame.frameSha256)
     : null;
-  return previewPage(context, id, payload, observedAt);
+  return previewPage(
+    context,
+    id,
+    payload,
+    observedAt,
+    market,
+    page,
+    config,
+    history,
+    budget,
+  );
 });
 
-studioApp.post("/v1/devices/:id/preview/location", async (context) => {
+async function readStudioForm(context: StudioContext) {
   if (
     context.req.header("content-type")?.split(";")[0] !==
     "application/x-www-form-urlencoded"
   )
-    return context.json({ error: "invalid_location" }, 422);
-  const fields = await readBounded(context.req.raw.body, 1024).then(
+    return null;
+  return readBounded(context.req.raw.body, 1024).then(
     (body) => new URLSearchParams(new TextDecoder().decode(body)),
     () => null,
   );
+}
+
+studioApp.post("/v1/devices/:id/preview/page", async (context) => {
+  const pages = context.var.studio.pages;
+  if (!pages) return context.notFound();
+  const fields = await readStudioForm(context);
+  const page = fields?.get("page");
+  if (!page || !isPageId(page) || fields?.getAll("page").length !== 1)
+    return context.json({ error: "invalid_page" }, 422);
+  const id = context.req.param("id");
+  await pages.select(id, page);
+  return context.redirect(previewPath(id) + "?saved=page&page=" + page, 303);
+});
+
+studioApp.post("/v1/devices/:id/preview/page-order", async (context) => {
+  const pages = context.var.studio.pages;
+  if (!pages) return context.notFound();
+  const fields = await readStudioForm(context);
+  const config = fields && pageConfig(fields);
+  if (!config) return context.json({ error: "invalid_page_order" }, 422);
+  const id = context.req.param("id");
+  await pages.update(id, config);
+  return context.redirect(previewPath(id) + "?saved=page-order", 303);
+});
+
+studioApp.post("/v1/devices/:id/preview/market-usage", async (context) => {
+  const refresh = context.var.studio.refreshMarketUsage;
+  if (!refresh) return context.notFound();
+  await refresh();
+  return context.redirect(
+    previewPath(context.req.param("id")) + "?saved=market-usage",
+    303,
+  );
+});
+
+studioApp.post("/v1/devices/:id/preview/location", async (context) => {
+  const fields = await readStudioForm(context);
   const latitude = fields?.get("latitude")?.trim();
   const longitude = fields?.get("longitude")?.trim();
   const update =
@@ -379,6 +695,13 @@ studioApp.post("/v1/devices/:id/preview/location", async (context) => {
 
 studioApp.post("/v1/devices/:id/preview/refresh", async (context) => {
   const id = context.req.param("id");
-  await context.var.studio.requestRefresh(id);
-  return context.redirect(previewPath(id) + "?saved=refresh", 303);
+  const page = studioPage(context.req.query("page"));
+  if (!page) return context.json({ error: "invalid_page" }, 422);
+  await context.var.studio.requestRefresh(id, page);
+  return context.redirect(
+    previewPath(id) +
+      "?saved=refresh" +
+      (page === "home" ? "" : "&page=" + page),
+    303,
+  );
 });

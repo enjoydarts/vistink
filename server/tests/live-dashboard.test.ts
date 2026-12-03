@@ -21,7 +21,15 @@ const telemetry: Telemetry = {
   wifi: { ssid: null, ipv4: null, rssi_dbm: null },
   last_frame_sha256: null,
 };
-const quote = { date: "2026-12-01", base: "USD", quote: "JPY", rate: 158.418 };
+const quote = {
+  price: 158.418,
+  previousClose: 158,
+  change: 0.418,
+  changePercent: 0.265,
+  quoteAt: start,
+  kind: "delayed",
+  marketState: "unknown",
+} as const;
 
 function memory() {
   const state = emptyHome();
@@ -46,14 +54,12 @@ function memory() {
   return { state, services };
 }
 
-test("live views show no fixture values, retain the reference day, and mark a failed refresh stale", async () => {
+test("live dashboard uses only the cached market view and shows no fixture data", async () => {
   const { services } = memory();
   let requests = 0;
-  services.fetcher = async (url) => {
-    assert.equal(url.hostname, "api.frankfurter.dev");
-    return ++requests === 1
-      ? Response.json(quote)
-      : new Response(null, { status: 503 });
+  services.fetcher = async () => {
+    requests++;
+    return new Response(null, { status: 503 });
   };
   const at = (millis: number) =>
     liveDashboard(services, telemetry, new Date(millis));
@@ -61,22 +67,18 @@ test("live views show no fixture values, retain the reference day, and mark a fa
   assert.deepEqual(first.weather, { status: "unconfigured" });
   assert.deepEqual(first.renewals, { status: "unconfigured" });
   assert.equal(first.location, null);
-  assert.deepEqual(first.fx, {
-    status: "ready",
-    items: { rate: 158.418, observedAt: "2026-12-01" },
-  });
+  assert.deepEqual(first.market.usdJpy, { status: "unconfigured" });
   assert.doesNotMatch(dashboardHtml(first), /サンプル|一宮町|\$5\.00/);
-  assert.match(dashboardHtml(first), /日次基準値 12\/01/);
-  assert.equal((await at(start + 15 * 60_000)).fx.status, "ready");
-  assert.equal(requests, 1);
-  const stale = await at(start + 60 * 60_000);
-  assert.match(dashboardHtml(stale), /古い情報/);
-  assert.deepEqual(stale.fx, { ...first.fx, status: "stale" });
-  assert.equal((await at(start + 61 * 60_000)).fx.status, "stale");
-  assert.equal(requests, 2);
-  assert.deepEqual((await at(start + 8 * 86_400_000)).fx, {
-    status: "unavailable",
+
+  services.market = async () => ({
+    ...first.market,
+    usdJpy: { status: "stale", items: quote },
   });
+  const cached = await at(start + 3_600_000);
+  assert.deepEqual(cached.market.usdJpy, { status: "stale", items: quote });
+  assert.match(dashboardHtml(cached), /158\.42/);
+  assert.match(dashboardHtml(cached), /古い情報/);
+  assert.equal(requests, 0);
 });
 
 test("live weather never publishes the old forecast after an intervening move", async () => {
@@ -89,7 +91,6 @@ test("live weather never publishes the old forecast after an intervening move", 
   });
   services.openMeteoEnabled = true;
   services.fetcher = async (url) => {
-    if (url.hostname === "api.frankfurter.dev") return Response.json(quote);
     assert.equal(url.searchParams.get("latitude"), "35");
     renewLocation(state, {
       latitude: 36,
@@ -110,7 +111,6 @@ test("live weather never publishes the old forecast after an intervening move", 
       hourly: { time: ["2026-12-02T14:00"], precipitation_probability: [5] },
       daily: {
         time: ["2026-12-02"],
-        weather_code: [0],
         temperature_2m_max: [14],
         temperature_2m_min: [11],
       },
@@ -128,7 +128,6 @@ test("a day-old location uses the last-stay label while retaining the forecast l
   services.openMeteoEnabled = true;
   let weatherRequests = 0;
   services.fetcher = async (url) => {
-    if (url.hostname === "api.frankfurter.dev") return Response.json(quote);
     assert.equal(url.searchParams.get("latitude"), "35");
     assert.equal(url.searchParams.get("longitude"), "140");
     weatherRequests++;
@@ -151,7 +150,6 @@ test("a day-old location uses the last-stay label while retaining the forecast l
 test("a fresh unnamed location gets a cached municipality without rasterized credits", async () => {
   const { state, services } = memory();
   renewLocation(state, { latitude: 35, longitude: 140, observedAt: start });
-  services.fetcher = async () => Response.json(quote);
   let lookups = 0;
   services.reverseGeocode = async (location) => {
     lookups++;
@@ -179,7 +177,6 @@ test("a fresh unnamed location gets a cached municipality without rasterized cre
 test("an intervening move discards the previous municipality and its in-flight response", async () => {
   const { state, services } = memory();
   renewLocation(state, { latitude: 35, longitude: 140, observedAt: start });
-  services.fetcher = async () => Response.json(quote);
   services.reverseGeocode = async ({ latitude }) => {
     if (latitude === 36) return "新しい市";
     renewLocation(state, {
@@ -197,7 +194,6 @@ test("an intervening move discards the previous municipality and its in-flight r
 
 test("automatic place names preserve manual overrides and old-location handling", async () => {
   const { state, services } = memory();
-  services.fetcher = async () => Response.json(quote);
   let lookups = 0;
   services.reverseGeocode = async () => {
     lookups++;
@@ -228,8 +224,7 @@ test("Cycrio's decimal amount reaches the rendered view and a revoked token clea
     token: "unreal-fixture",
   };
   let status = 200;
-  services.fetcher = async (url) => {
-    if (url.hostname === "api.frankfurter.dev") return Response.json(quote);
+  services.fetcher = async () => {
     if (status !== 200)
       return Response.json({ code: "authentication_required" }, { status });
     return Response.json({

@@ -1,4 +1,4 @@
-import { demo } from "./dashboard.ts";
+import { demo, mockMarketAt } from "./dashboard.ts";
 import type { Dashboard } from "../src/render/model.ts";
 import type { Telemetry } from "../src/telemetry.ts";
 
@@ -14,25 +14,12 @@ export function fixtureDashboard(
   timestamp: Date,
   steps?: TelemetrySteps,
 ): Dashboard {
-  const weather = demo.weather;
   const renewals = demo.renewals;
   return {
     ...demo,
-    location: "サンプル · サンプル地点",
+    location: "サンプル地点",
     renderedAt: timestamp.toISOString(),
-    weather:
-      "items" in weather
-        ? {
-            ...weather,
-            items: {
-              ...weather.items,
-              forecast: weather.items.forecast.map((day, index) => ({
-                ...day,
-                date: jstDate(timestamp, index + 1),
-              })),
-            },
-          }
-        : weather,
+    market: mockMarketAt(timestamp),
     renewals:
       "items" in renewals
         ? {
