@@ -9,5 +9,6 @@ VISTINK_LOCATION_TOKEN_SHA256=''
 VISTINK_CYCRIO_TOKEN=''
 # To run with providers: VISTINK_DATA_MODE=live
 # Open-Meteo public API: VISTINK_OPEN_METEO=noncommercial
+# Japanese place names: VISTINK_REVERSE_GEOCODER=heartrails
 # Optional display rounding steps in C, %, dBm and %.
 # VISTINK_TELEMETRY_STEPS='{"temperatureC":0.5,"humidityPercent":2,"rssiDbm":5,"batteryPercent":5}'

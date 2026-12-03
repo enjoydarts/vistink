@@ -148,6 +148,79 @@ test("a day-old location uses the last-stay label while retaining the forecast l
   assert.equal((await at(staleAt + 5 * 60_000)).location, "登録した地点");
 });
 
+test("a fresh unnamed location gets a cached municipality and attribution", async () => {
+  const { state, services } = memory();
+  renewLocation(state, { latitude: 35, longitude: 140, observedAt: start });
+  services.fetcher = async () => Response.json(quote);
+  let lookups = 0;
+  services.reverseGeocode = async (location) => {
+    lookups++;
+    assert.equal(location.latitude, 35);
+    assert.equal(location.longitude, 140);
+    return "サンプル市";
+  };
+  const view = await liveDashboard(services, telemetry, new Date(start + 1));
+  assert.equal(view.location, "サンプル市");
+  assert.match(dashboardHtml(view), /サンプル市/);
+  assert.match(
+    dashboardHtml(view),
+    /「位置参照情報ダウンロードサービス」（国土交通省）を加工して作成/,
+  );
+  assert.equal(state.location?.label, null);
+  const next = await liveDashboard(
+    services,
+    telemetry,
+    new Date(start + 600_000),
+  );
+  assert.equal(next.location, view.location);
+  assert.equal(lookups, 1);
+});
+
+test("an intervening move discards the previous municipality and its in-flight response", async () => {
+  const { state, services } = memory();
+  renewLocation(state, { latitude: 35, longitude: 140, observedAt: start });
+  services.fetcher = async () => Response.json(quote);
+  services.reverseGeocode = async ({ latitude }) => {
+    if (latitude === 36) return "新しい市";
+    renewLocation(state, {
+      latitude: 36,
+      longitude: 141,
+      observedAt: start + 1,
+    });
+    return "以前の市";
+  };
+  const at = (millis: number) =>
+    liveDashboard(services, telemetry, new Date(millis));
+  assert.equal((await at(start)).location, "滞在先");
+  assert.equal((await at(start + 2)).location, "新しい市");
+});
+
+test("automatic place names preserve manual overrides and old-location handling", async () => {
+  const { state, services } = memory();
+  services.fetcher = async () => Response.json(quote);
+  let lookups = 0;
+  services.reverseGeocode = async () => {
+    lookups++;
+    return "サンプル市";
+  };
+  const coordinates = { latitude: 35, longitude: 140 };
+  const at = (millis: number) =>
+    liveDashboard(services, telemetry, new Date(millis));
+  renewLocation(state, {
+    ...coordinates,
+    label: "指定した地点",
+    observedAt: start,
+  });
+  assert.equal((await at(start)).location, "指定した地点");
+  renewLocation(state, { ...coordinates, label: null, observedAt: start + 1 });
+  assert.equal((await at(start + 1 + 86_400_000)).location, "滞在先");
+  assert.equal(lookups, 0);
+  services.reverseGeocode = async () => {
+    throw new Error("Lookup unavailable");
+  };
+  assert.equal((await at(start + 1)).location, "滞在先");
+});
+
 test("Cycrio's decimal amount reaches the rendered view and a revoked token clears cached payments", async () => {
   const { services, state } = memory();
   services.cycrio = {

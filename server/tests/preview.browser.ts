@@ -109,7 +109,9 @@ test("long synthetic values stay within their allocated areas and load the embed
       viewport: { width: 800, height: 480 },
     });
     await page.route("**/*", (route) => route.abort());
-    await page.setContent(dashboardHtml(stress, font));
+    await page.setContent(
+      dashboardHtml({ ...stress, locationSource: "HeartRails" }, font),
+    );
     const layout = await page.evaluate(async () => {
       await document.fonts.ready;
       const clipped = [
@@ -133,6 +135,12 @@ test("long synthetic values stay within their allocated areas and load the embed
       const addresses = [...document.querySelectorAll("[data-field=ipv4]")].map(
         (element) => element.textContent,
       );
+      const location = document
+        .querySelector(".location")!
+        .getBoundingClientRect();
+      const credit = document
+        .querySelector(".location-source")!
+        .getBoundingClientRect();
       return {
         fontLoaded: [...document.fonts].some(
           (face) => face.family === "Vistink Noto" && face.status === "loaded",
@@ -140,6 +148,7 @@ test("long synthetic values stay within their allocated areas and load the embed
         clipped,
         overlaps,
         addresses,
+        creditFits: credit.top >= location.bottom && credit.right <= 780,
       };
     });
     assert.equal(layout.fontLoaded, true);
@@ -149,6 +158,7 @@ test("long synthetic values stay within their allocated areas and load the embed
       JSON.stringify(layout.overlaps),
     );
     assert.deepEqual(layout.addresses, ["192.0.2.245"]);
+    assert.equal(layout.creditFits, true);
   } finally {
     await browser.close();
   }

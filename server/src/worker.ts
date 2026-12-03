@@ -3,7 +3,9 @@ import { studioAuth } from "./auth/studio.ts";
 import { readBounded } from "./body.ts";
 import { liveDashboard } from "./live-dashboard.ts";
 import type { FirmwareAssets } from "./ota.ts";
+import { getMunicipality } from "./providers/heartrails.ts";
 import { maxLogoPngBytes, type CachedLogo } from "./providers/logos.ts";
+import type { FetchJson } from "./providers/json.ts";
 import { frameApp } from "./routes/frame.ts";
 import { cloudRenderer } from "./render/browser-run.ts";
 import { height, width } from "./render/dashboard.ts";
@@ -55,6 +57,8 @@ export default {
       : undefined;
     const withinDeadline = (signal?: AbortSignal | null) =>
       signal ? AbortSignal.any([deadline, signal]) : deadline;
+    const fetchWithinDeadline: FetchJson = (url, init) =>
+      fetch(url, { ...init, signal: withinDeadline(init?.signal) });
     const home =
       mode === "live" ? env.VISTINK_HOME?.getByName("home") : undefined;
     const locationLimit = env.VISTINK_LOCATION_LIMIT;
@@ -95,8 +99,11 @@ export default {
         return liveDashboard(
           {
             home,
-            fetcher: (url, init) =>
-              fetch(url, { ...init, signal: withinDeadline(init?.signal) }),
+            fetcher: fetchWithinDeadline,
+            reverseGeocode:
+              env.VISTINK_REVERSE_GEOCODER === "heartrails"
+                ? (location) => getMunicipality(location, fetchWithinDeadline)
+                : undefined,
             openMeteoEnabled: env.VISTINK_OPEN_METEO === "noncommercial",
             cycrio:
               env.VISTINK_CYCRIO_TOKEN && env.VISTINK_CYCRIO_ORIGIN

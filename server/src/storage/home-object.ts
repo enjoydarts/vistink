@@ -21,7 +21,10 @@ export class HomeObject extends DurableObject<VistinkWorkerEnv> {
     const row = this.ctx.storage.sql
       .exec<{ json: string }>("SELECT json FROM snapshot WHERE id = 1")
       .toArray()[0];
-    return row ? JSON.parse(row.json) : emptyHome();
+    if (!row) return emptyHome();
+    const home: Home = JSON.parse(row.json);
+    home.sources.geocode ??= emptyHome().sources.geocode;
+    return home;
   }
 
   private save(home: Home) {

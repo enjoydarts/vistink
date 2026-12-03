@@ -36,6 +36,7 @@ export interface WeatherView {
 export interface Dashboard {
   renderedAt: string;
   location: string | null;
+  locationSource?: "HeartRails";
   weather: Section<WeatherView>;
   inside: { temperature: number | null; humidity: number | null };
   fx: Section<{ rate: number; observedAt?: string }>;

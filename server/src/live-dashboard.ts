@@ -1,5 +1,6 @@
 import { sha256 } from "./frame.ts";
 import { jstDate } from "./jst.ts";
+import { isCurrentLocation, type Location } from "./location.ts";
 import { getUpcoming, type CycrioConfig } from "./providers/cycrio.ts";
 import { getUsdJpy } from "./providers/frankfurter.ts";
 import { ProviderResponseError, type FetchJson } from "./providers/json.ts";
@@ -27,6 +28,7 @@ export interface LiveSources {
     finish(...args: Parameters<HomeObject["finish"]>): Promise<Home>;
   };
   openMeteoEnabled: boolean;
+  reverseGeocode?(location: Location): Promise<string | null>;
   cycrio?: CycrioConfig;
   logos: LogoCache;
   normalizeLogo: NormalizeLogo;
@@ -37,8 +39,6 @@ export interface LiveSources {
   ): void;
   fetcher?: FetchJson;
 }
-
-const locationLabelLifetimeMs = 24 * 60 * 60_000;
 
 function mapSection<T, U>(
   section: Section<T>,
@@ -66,15 +66,22 @@ export async function liveDashboard(
       weather: services.openMeteoEnabled,
       fx: true,
       cycrio: !!cycrio,
+      geocode: !!services.reverseGeocode,
     },
     signature,
   );
 
-  const [weather, fx, renewals] = await Promise.all([
+  const [weather, fx, geocode, renewals] = await Promise.all([
     tickets.weather && home.location
       ? getForecast(home.location, services.fetcher).catch(() => undefined)
       : undefined,
     tickets.fx ? getUsdJpy(services.fetcher).catch(() => undefined) : undefined,
+    tickets.geocode && home.location
+      ? services
+          .reverseGeocode?.(home.location)
+          .then((label) => ({ label }))
+          .catch(() => undefined)
+      : undefined,
     tickets.cycrio && cycrio
       ? getUpcoming(cycrio, now, services.fetcher)
           .then(async (items) => {
@@ -116,6 +123,8 @@ export async function liveDashboard(
   if (weather && tickets.weather)
     updates.weather = { ticket: tickets.weather, value: weather };
   if (fx && tickets.fx) updates.fx = { ticket: tickets.fx, value: fx };
+  if (geocode && tickets.geocode)
+    updates.geocode = { ticket: tickets.geocode, value: geocode };
   if (renewals !== undefined && tickets.cycrio)
     updates.cycrio = { ticket: tickets.cycrio, value: renewals };
   const current =
@@ -132,14 +141,21 @@ export async function liveDashboard(
         )
       : { status: "unconfigured" as const };
   const location = current.location;
-  const locationLabel =
-    location && timestamp - location.observedAt < locationLabelLifetimeMs
-      ? location.label
+  const recentLocation =
+    location && isCurrentLocation(location, timestamp) ? location : null;
+  const municipality =
+    services.reverseGeocode && recentLocation && !recentLocation.label
+      ? presentCache(current.sources.geocode, "geocode", timestamp)
       : null;
+  const automaticLabel =
+    municipality && "items" in municipality ? municipality.items.label : null;
 
   return {
     renderedAt: now.toISOString(),
-    location: location ? (locationLabel ?? "滞在先") : null,
+    location: location
+      ? (recentLocation?.label ?? automaticLabel ?? "滞在先")
+      : null,
+    locationSource: automaticLabel ? "HeartRails" : undefined,
     weather:
       current.location && services.openMeteoEnabled
         ? mapSection(

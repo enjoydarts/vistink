@@ -14,6 +14,7 @@
     "VISTINK_DATA_MODE": "disabled",
     "VISTINK_RENDERER_PORT": "8788",
     "VISTINK_OPEN_METEO": "disabled",
+    "VISTINK_REVERSE_GEOCODER": "disabled",
     "VISTINK_TELEMETRY_STEPS": "{}",
     "VISTINK_CYCRIO_ORIGIN": "https://api.cycrio.com",
     "VISTINK_STUDIO_ORIGIN": "",

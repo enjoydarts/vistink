@@ -16,6 +16,10 @@ const timestampPattern =
   /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
 const allowedClockSkew = 5 * 60_000;
 
+export function isCurrentLocation(location: Location, now: number) {
+  return now - location.observedAt < 86_400_000;
+}
+
 export async function readLocation(
   request: Request,
   now: number,

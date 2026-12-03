@@ -1,5 +1,10 @@
 import { jstDate } from "../jst.ts";
-import type { Location, LocationResult, LocationUpdate } from "../location.ts";
+import {
+  isCurrentLocation,
+  type Location,
+  type LocationResult,
+  type LocationUpdate,
+} from "../location.ts";
 import type { FxRate } from "../providers/frankfurter.ts";
 import type { WeatherData } from "../providers/open-meteo.ts";
 import type { Renewal, Section } from "../render/model.ts";
@@ -8,10 +13,13 @@ interface Sources {
   weather: WeatherData;
   fx: FxRate;
   cycrio: Renewal[];
+  geocode: { label: string | null };
 }
 
 type Source = keyof Sources;
-type Options = Record<Source, boolean>;
+type Options = Record<Exclude<Source, "geocode">, boolean> & {
+  geocode?: boolean;
+};
 export type SourceUpdates = {
   [Key in Source]?: { ticket: string; value: Sources[Key] | null };
 };
@@ -27,13 +35,14 @@ export interface Home {
   sources: { [Key in Source]: Cached<Sources[Key]> };
 }
 
-const keys = ["weather", "fx", "cycrio"] as const;
+const keys = ["weather", "fx", "cycrio", "geocode"] as const;
 const minute = 60_000;
 const hour = 60 * minute;
 const expiry = {
   weather: { fresh: 30 * minute, limit: 6 * hour },
   fx: { fresh: hour, limit: 7 * 24 * hour },
   cycrio: { fresh: hour, limit: 24 * hour },
+  geocode: { fresh: 24 * hour, limit: 7 * 24 * hour },
 };
 const retry = 5 * minute;
 
@@ -45,7 +54,12 @@ export function emptyHome(): Home {
   return {
     location: null,
     cycrioIdentity: null,
-    sources: { weather: empty(), fx: empty(), cycrio: empty() },
+    sources: {
+      weather: empty(),
+      fx: empty(),
+      cycrio: empty(),
+      geocode: empty(),
+    },
   };
 }
 
@@ -73,7 +87,10 @@ export function renewLocation(
     return "conflict";
   }
   home.location = { ...update, label };
-  if (moved) home.sources.weather = empty();
+  if (moved) {
+    home.sources.weather = empty();
+    home.sources.geocode = empty();
+  }
   return "updated";
 }
 
@@ -124,13 +141,17 @@ export function reserveSources(
     if (
       !enabled[kind] ||
       (kind === "weather" && !home.location) ||
+      (kind === "geocode" &&
+        (!home.location ||
+          home.location.label ||
+          !isCurrentLocation(home.location, now))) ||
       isFresh(slot, kind, now) ||
       slot.nextAttemptAt > now
     )
       continue;
     const ticket = crypto.randomUUID();
     slot.ticket = ticket;
-    slot.nextAttemptAt = now + retry;
+    slot.nextAttemptAt = now + (kind === "geocode" ? 30 * minute : retry);
     tickets[kind] = ticket;
     dirty = true;
   }
@@ -162,5 +183,6 @@ export function finishSources(home: Home, now: number, updates: SourceUpdates) {
     finish(home.sources.weather, now, updates.weather),
     finish(home.sources.fx, now, fx),
     finish(home.sources.cycrio, now, updates.cycrio),
+    finish(home.sources.geocode, now, updates.geocode),
   ].some(Boolean);
 }
