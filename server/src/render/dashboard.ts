@@ -48,6 +48,13 @@ const marketDate = new Intl.DateTimeFormat("ja-JP", {
   day: "2-digit",
 });
 
+export const deviceFooterCss = `footer { position: absolute; bottom: 0; width: 800px; height: 28px; background: #000; color: #fff; padding: 0 16px; display: grid; grid-template-columns: 156px 112px 78px 1fr 68px 133px; align-items: center; gap: 8px; font-size: 12px; white-space: nowrap; }
+footer time, .version { text-align: right; }
+.network, .battery { display: flex; gap: 6px; align-items: center; }
+.signal { flex: 0 0 19px; width: 19px; height: 17px; }
+.battery { justify-content: end; }
+.battery svg { width: 34px; height: 16px; }`;
+
 const css = `
 :root { color-scheme: light; font-family: 'Vistink Noto', 'Noto Sans JP', 'Noto Sans CJK JP', 'Hiragino Sans', sans-serif; }
 * { box-sizing: border-box; }
@@ -121,12 +128,7 @@ h2 { font-size: 15px; }
 .amount.medium { font-size: 16px; }
 .amount.long { font-size: 12px; }
 .amount.extra-long { font-size: 9px; }
-footer { position: absolute; bottom: 0; width: 800px; height: 28px; background: #000; color: #fff; padding: 0 16px; display: grid; grid-template-columns: 156px 112px 78px 1fr 68px 133px; align-items: center; gap: 8px; font-size: 12px; white-space: nowrap; }
-footer time, .version { text-align: right; }
-.network, .battery { display: flex; gap: 6px; align-items: center; }
-.signal { flex: 0 0 19px; width: 19px; height: 17px; }
-.battery { justify-content: end; }
-.battery svg { width: 34px; height: 16px; }
+${deviceFooterCss}
 `;
 
 const statuses = {

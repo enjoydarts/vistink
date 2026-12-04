@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { demo } from "../fixtures/dashboard.ts";
 import { fixtureWeatherOutlook } from "../fixtures/weather-outlook.ts";
+import { dashboardHtml } from "../src/render/dashboard.ts";
 import { openChromium } from "../src/render/local-chromium.ts";
 import { PlaywrightRenderer } from "../src/render/playwright.ts";
 import {
@@ -20,15 +22,24 @@ test("weather outlook uses the dashboard card colors and keeps its chart black a
   try {
     const model = fixtureWeatherOutlook(timestamp);
     const html = weatherOutlookHtml(model, weatherOutlookParts(model), 1, font);
-    const { sixColorPng, colorIds } = await new PlaywrightRenderer(
-      browser,
-    ).render(html);
+    const renderer = new PlaywrightRenderer(browser);
+    const { sixColorPng, colorIds } = await renderer.render(html);
+    const home = await renderer.render(
+      dashboardHtml({ ...demo, renderedAt: model.renderedAt }, font),
+    );
     assert.equal(sixColorPng.readUInt32BE(16), 800);
     assert.equal(sixColorPng.readUInt32BE(20), 480);
     const at = (x: number, y: number) => colorIds[y * 800 + x];
     assert.equal(at(22, 63), 3, "yellow overview heading");
     assert.equal(at(775, 63), 4, "blue chart heading");
     assert.equal(at(400, 474), 1, "black dashboard footer");
+    const footer = 452 * 800;
+    assert.ok(
+      colorIds
+        .subarray(footer)
+        .every((id, index) => id === home.colorIds[footer + index]),
+      "the weather footer matches the home dashboard pixel for pixel",
+    );
     assert.equal(at(400, 65), 0, "white space between cards");
     let mapInk = 0;
     for (let y = 90; y < 407; y++) {
@@ -89,7 +100,7 @@ test("long and failed weather data stay within 800×480 without hiding the parag
           true,
         );
         assert.equal(
-          await page.locator(".overview .detail").textContent(),
+          await page.locator(".overview .part-number").textContent(),
           `${index + 1} / ${parts.length}`,
         );
         assert.equal(
@@ -124,8 +135,12 @@ test("long and failed weather data stay within 800×480 without hiding the parag
         );
         assert.equal(
           await page
-            .locator(".status")
-            .evaluate((status) => status.getBoundingClientRect().right <= 784),
+            .locator(".panels h2, .panels .detail")
+            .evaluateAll((elements) =>
+              elements.every(
+                (element) => element.scrollWidth <= element.clientWidth,
+              ),
+            ),
           true,
         );
       }

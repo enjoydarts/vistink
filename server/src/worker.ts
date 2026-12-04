@@ -205,9 +205,11 @@ export default {
       allowed: async (id) =>
         (await env.VISTINK_FRAME_LIMIT.limit({ key: id })).success,
       ...kvFrames(env.VISTINK_KV),
-      buildWeatherOutlook: async (now, position, pageCount) => {
+      buildWeatherOutlook: async (telemetry, now, position, pageCount) => {
+        const steps = readTelemetrySteps(env.VISTINK_TELEMETRY_STEPS);
+        const { device } = telemetryDisplay(telemetry, steps);
         if (mode === "fixture")
-          return fixtureWeatherOutlook(now, position, pageCount);
+          return { ...fixtureWeatherOutlook(now, position, pageCount), device };
         if (!homeBinding || !home) throw new Error("Data source disabled");
         const time = now.getTime();
         const map = homeBinding.getByName("jma:map").weatherMap(time);
@@ -231,6 +233,7 @@ export default {
         ]);
         return {
           ...region,
+          device,
           map: mapResult,
           position,
           pageCount,

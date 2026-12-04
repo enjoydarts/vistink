@@ -62,11 +62,12 @@ test("long runs of source whitespace do not create empty display pages", () => {
   );
 });
 
-test("uses independent JST source times and keeps fetch-only changes out of the HTML", () => {
+test("shows the render time separately from the independent JST source times", () => {
   const parts = weatherOutlookParts(fixture);
   const html = weatherOutlookHtml(fixture, parts, 1);
   assert.match(html, /発表 12\/04 11:00 JST/);
   assert.match(html, /観測 12\/04 09:00 JST/);
+  assert.match(html, /更新 2026\/12\/04 11:00/);
   assert.match(html, /2 \/ 8/);
   assert.match(html, /サンプル・模擬天気図/);
   const attributed = weatherOutlookHtml(
@@ -76,14 +77,14 @@ test("uses independent JST source times and keeps fetch-only changes out of the 
   );
   assert.match(attributed, /出典：気象庁/);
   assert.match(attributed, /表示用に加工/);
-  assert.equal(
-    weatherOutlookHtml(
-      { ...fixture, renderedAt: "2026-12-04T02:59:00Z" },
-      parts,
-      1,
-    ),
-    html,
+  const rerendered = weatherOutlookHtml(
+    { ...fixture, renderedAt: "2026-12-04T02:59:00Z" },
+    parts,
+    1,
   );
+  assert.match(rerendered, /発表 12\/04 11:00 JST/);
+  assert.match(rerendered, /観測 12\/04 09:00 JST/);
+  assert.match(rerendered, /更新 2026\/12\/04 11:59/);
 });
 
 test("renders blank overview and map fallback independently", () => {
@@ -95,7 +96,7 @@ test("renders blank overview and map fallback independently", () => {
   };
   const html = weatherOutlookHtml(unknown, weatherOutlookParts(unknown), 1);
   assert.match(html, /対象地域不明/);
-  assert.match(html, /天気図：取得失敗・古い情報/);
+  assert.match(html, /実況地上天気図<span class="status">取得失敗・古い情報/);
   assert.match(html, /data:image\/png;base64,/);
   const blank = {
     ...fixture,
@@ -108,6 +109,6 @@ test("renders blank overview and map fallback independently", () => {
   assert.deepEqual(weatherOutlookParts(blank), [""]);
   const noMap = weatherOutlookHtml(blank, weatherOutlookParts(blank), 1);
   assert.match(noMap, /概況本文なし/);
-  assert.match(noMap, /天気図：取得失敗/);
+  assert.match(noMap, /実況地上天気図<span class="status">取得失敗/);
   assert.doesNotMatch(noMap, /data:image\/png;base64,/);
 });

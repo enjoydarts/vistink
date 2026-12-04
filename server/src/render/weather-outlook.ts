@@ -1,9 +1,17 @@
+import { jstDate } from "../jst.ts";
 import type { SurfaceWeatherMap, WeatherOverview } from "../providers/jma.ts";
 import type { WeatherSource } from "../storage/weather-cache.ts";
-import { embedDashboardFont, escape } from "./dashboard.ts";
+import {
+  deviceFooter,
+  deviceFooterCss,
+  embedDashboardFont,
+  escape,
+} from "./dashboard.ts";
+import type { Dashboard } from "./model.ts";
 
 export interface WeatherOutlook {
   renderedAt: string;
+  device: Dashboard["device"];
   position: number;
   pageCount: number;
   overview: WeatherSource<WeatherOverview>;
@@ -17,28 +25,30 @@ const css = `
 * { box-sizing: border-box; }
 body, h1, h2, p, figure { margin: 0; }
 body { background: #fff; color: #000; }
-main { --blue: #0000c0; --yellow: #ff0; width: 800px; height: 480px; padding-inline: 16px; display: grid; grid-template-rows: 45px 407px 28px; font-variant-numeric: tabular-nums; }
+main { --blue: #0000c0; --yellow: #ff0; position: relative; width: 800px; height: 480px; padding-inline: 16px; display: grid; grid-template-rows: 45px 407px; font-variant-numeric: tabular-nums; }
 header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 16px; border-bottom: 2px solid; }
 h1 { font-size: 27px; white-space: nowrap; }
 .region { min-width: 0; font-size: 19px; text-align: right; line-height: 1.1; overflow-wrap: anywhere; }
-time, .time-missing { font-size: 15px; white-space: nowrap; }
+.published time, .map time, .time-missing { font-size: 15px; white-space: nowrap; }
 .published { color: var(--blue); font-weight: 700; }
 .panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); gap: 12px; padding-block: 11px 8px; }
 .overview, .map { display: grid; grid-template-rows: 32px minmax(0, 1fr) 26px; border: 2px solid; border-radius: 5px; overflow: hidden; }
 .overview { border-color: var(--yellow); }
 .map { border-color: var(--blue); }
-h2 { font-size: 19px; line-height: 32px; padding-inline: 10px; }
+h2 { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; font-size: 19px; line-height: 32px; padding-inline: 10px; }
+h2 .status { font-size: 12px; font-weight: 400; white-space: nowrap; }
 .overview h2 { background: var(--yellow); }
 .map h2 { background: var(--blue); color: #fff; }
 .overview-body { padding: 7px 12px 0; font-size: 21px; line-height: 29px; white-space: pre-wrap; line-break: strict; overflow-wrap: anywhere; tab-size: 1; }
-.detail { padding-inline: 10px; font-size: 15px; line-height: 24px; text-align: right; }
+.detail { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding-inline: 10px; font-size: 15px; line-height: 24px; white-space: nowrap; }
+.attribution, .page-position { font-size: 12px; font-weight: 400; }
 .part-number { padding: 0 6px; border-radius: 3px; background: var(--yellow); font-weight: 700; }
 .map .detail { color: var(--blue); font-weight: 700; }
 .map img { width: 100%; height: 100%; padding: 4px 8px 0; object-fit: contain; filter: grayscale(1) brightness(.76) contrast(2); }
 .placeholder { display: grid; place-items: center; font-size: 20px; }
-footer { margin-inline: -16px; padding-inline: 16px; background: #000; color: #fff; display: grid; grid-template-columns: 1fr 60px 1fr; align-items: center; font-size: 12px; white-space: nowrap; }
-.page-position { justify-self: center; font-size: 14px; }
-.status { color: var(--yellow); text-align: right; }
+${deviceFooterCss}
+footer { left: 0; }
+footer .cut { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 `;
 
 const jst = new Intl.DateTimeFormat("ja-JP", {
@@ -124,9 +134,13 @@ function sourceTime(label: string, value: string | undefined) {
 }
 
 function sourceStatus(source: WeatherSource<unknown>) {
-  return [source.failed ? "取得失敗" : "", source.stale ? "古い情報" : ""]
+  const status = [
+    source.failed ? "取得失敗" : "",
+    source.stale ? "古い情報" : "",
+  ]
     .filter(Boolean)
     .join("・");
+  return status ? `<span class="status">${status}</span>` : "";
 }
 
 export function weatherOutlookHtml(
@@ -137,19 +151,12 @@ export function weatherOutlookHtml(
 ) {
   const overview = model.overview.value;
   const surface = model.map.value;
+  const timestamp = new Date(model.renderedAt);
   const body = parts[part - 1]?.replace(
     /^(?:[^\S\r\n]*[\r\n])+|(?:[\r\n][^\S\r\n]*)+$/g,
     "",
   );
   const area = overview?.areaName ?? (model.areaUnknown ? "対象地域不明" : "");
-  const overviewStatus = sourceStatus(model.overview);
-  const mapStatus = sourceStatus(model.map);
-  const status = [
-    overviewStatus && `概況：${overviewStatus}`,
-    mapStatus && `天気図：${mapStatus}`,
-  ]
-    .filter(Boolean)
-    .join("　");
   const map =
     surface && /^[A-Za-z0-9+/]+={0,2}$/.test(surface.pngBase64)
       ? `<img src="data:image/png;base64,${surface.pngBase64}" alt="日本周辺の実況地上天気図">`
@@ -168,12 +175,12 @@ export function weatherOutlookHtml(
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:">
 <title>Vistink 天気概況</title><style>${css}</style></head><body><main>
 <header><h1>WEATHER OUTLOOK</h1><span class="region">${escape(area)}</span><span class="published">${sourceTime("発表", overview?.reportedAt)}</span></header>
-<div class="panels"><section class="overview"><h2>天気概況</h2>
+<div class="panels"><section class="overview"><h2>天気概況${sourceStatus(model.overview)}</h2>
 ${body?.trim() ? `<p class="overview-body">${escape(body)}</p>` : `<p class="placeholder">${emptyBody}</p>`}
-<p class="detail">${parts.length > 1 ? `<span class="part-number">${part} / ${parts.length}</span>` : ""}</p></section>
-<figure class="map"><h2>日本周辺・実況地上天気図</h2>${map}
-<figcaption class="detail">${sourceTime("観測", surface?.observedAt)}</figcaption></figure></div>
-<footer><span>${attribution}</span><span class="page-position">${model.position} / ${model.pageCount}</span><span class="status">${status}</span></footer>
+<p class="detail"><span class="attribution">${attribution}</span>${parts.length > 1 ? `<span class="part-number">${part} / ${parts.length}</span>` : ""}</p></section>
+<figure class="map"><h2>日本周辺・実況地上天気図${sourceStatus(model.map)}</h2>${map}
+<figcaption class="detail"><span class="page-position">${model.position} / ${model.pageCount}</span>${sourceTime("観測", surface?.observedAt)}</figcaption></figure></div>
+${deviceFooter(model.device, timestamp, jstDate(timestamp))}
 </main></body></html>`;
   return fontDataBase64 ? embedDashboardFont(html, fontDataBase64) : html;
 }

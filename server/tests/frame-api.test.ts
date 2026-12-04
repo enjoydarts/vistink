@@ -10,7 +10,10 @@ import {
   marketPageId,
   type PageConfig,
 } from "../src/pages.ts";
-import { readTelemetrySteps } from "../src/render/telemetry-view.ts";
+import {
+  readTelemetrySteps,
+  telemetryDisplay,
+} from "../src/render/telemetry-view.ts";
 import {
   frameApp,
   type FrameServices,
@@ -71,11 +74,13 @@ function harness(steps?: string) {
       ),
     pageConfig: async () => pages,
     buildWeatherOutlook: async (
+      telemetry,
       now,
       position,
       pageCount,
     ): Promise<WeatherOutlook> => ({
       renderedAt: now.toISOString(),
+      device: telemetryDisplay(telemetry, readTelemetrySteps(steps)).device,
       position,
       pageCount,
       areaUnknown: false,
@@ -240,6 +245,32 @@ test("negotiated weather is after home and caches each part without time-only re
   h.setOverview("晴れる見込みです。");
   const clamped = await h.request({ query: page + "&part=" + parts });
   assert.equal(clamped.headers.get("X-Vistink-Weather-Parts"), "1/1");
+});
+
+test("the weather footer uses the same displayed telemetry as home", async () => {
+  const h = harness();
+  const query = "?page=weather&weather=1";
+  const first = await h.request({ query });
+  assert.equal(first.status, 200);
+  assert.match(h.rendered[0], /data-field="ssid" title="synthetic">synthetic/);
+  assert.match(h.rendered[0], /data-field="ipv4">192\.0\.2\.5/);
+  assert.match(h.rendered[0], /−50 dBm/);
+  assert.match(h.rendered[0], />更新 2026\/12\/02 20:00<\/time>/);
+  assert.match(h.rendered[0], />85%<\/span>/);
+  assert.match(h.rendered[0], />Vistink v0\.1\.0<\/span>/);
+  const last_frame_sha256 = first.headers.get("X-Frame-SHA256");
+  const body = (battery_percent: number) =>
+    JSON.stringify({ ...observation, battery_percent, last_frame_sha256 });
+  const displayed = query + "&displayed=weather";
+  assert.equal(
+    (await h.request({ query: displayed, body: body(87) })).status,
+    204,
+  );
+  assert.equal(
+    (await h.request({ query: displayed, body: body(88) })).status,
+    200,
+  );
+  assert.match(h.rendered[1], />90%<\/span>/);
 });
 
 test("a timestamp-only market update does not render or repaint", async () => {

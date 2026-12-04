@@ -56,6 +56,7 @@ export interface FrameServices {
     position: number,
   ): Promise<MarketDetail>;
   buildWeatherOutlook?(
+    telemetry: Telemetry,
     now: Date,
     position: number,
     pageCount: number,
@@ -83,13 +84,13 @@ export interface FrameServices {
 export const frameApp = new Hono<{ Bindings: FrameServices }>();
 type FrameContext = Context<{ Bindings: FrameServices }>;
 
-function recoverRenderTime(value: unknown, now: Date, day: string) {
+function recoverRenderTime(value: unknown, now: Date, day?: string) {
   if (typeof value !== "string") return undefined;
   const previous = new Date(value);
   if (
     !Number.isFinite(previous.getTime()) ||
     previous > now ||
-    jstDate(previous) !== day
+    (day !== undefined && jstDate(previous) !== day)
   )
     return undefined;
   return previous.toISOString();
@@ -105,6 +106,7 @@ async function frameLayout(
 ) {
   if (page === "weather") {
     const model = await service.buildWeatherOutlook?.(
+      telemetry,
       now,
       order.indexOf(page) + 1,
       order.length,
@@ -120,7 +122,8 @@ async function frameLayout(
       part,
       parts: parts.length,
       renderedAt: model.renderedAt,
-      html: () => weatherOutlookHtml(model, parts, part),
+      html: (renderedAt: string) =>
+        weatherOutlookHtml({ ...model, renderedAt }, parts, part),
     };
   }
   if (page === "home") {
@@ -272,8 +275,12 @@ frameApp.post("/v1/devices/:id/frame", async (context) => {
     ]);
     if (!layout) return context.json({ error: "unavailable" }, 503);
     const { html: makeHtml, part, parts } = layout;
-    const day = jstDate(now);
-    const canonicalTime = new Date(day + "T00:00:00+09:00").toISOString();
+    // Midnight alone should not regenerate a weather page. Its footer clock
+    // records the last render, alongside the independent JMA source times.
+    const day = page === "weather" ? undefined : jstDate(now);
+    const canonicalTime = new Date(
+      (day ?? "1970-01-01") + "T00:00:00+09:00",
+    ).toISOString();
     // Includes displayed content and the layout. The local raster pipeline
     // revision covers font and color-conversion changes outside the HTML.
     const semanticSha256 = await sha256(

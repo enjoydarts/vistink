@@ -1,4 +1,5 @@
 import type { WeatherOutlook } from "../src/render/weather-outlook.ts";
+import { demo } from "./dashboard.ts";
 
 const hour = 3_600_000;
 const day = 24 * hour;
@@ -20,6 +21,7 @@ export function fixtureWeatherOutlook(
   const report = Math.floor((now.getTime() - 2 * hour) / day) * day + 2 * hour;
   return {
     renderedAt: now.toISOString(),
+    device: demo.device,
     position,
     pageCount,
     areaUnknown: false,
