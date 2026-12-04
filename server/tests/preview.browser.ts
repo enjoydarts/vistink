@@ -309,7 +309,7 @@ test("USD/JPY shows two decimals and any daily or stale note in its blue strip",
   }
 });
 
-test("weather colors remain readable and wind fits below the precipitation time window", async () => {
+test("daily extremes stay prominent and all weather readings fit", async () => {
   assert.ok("items" in stress.weather);
   const browser = await openChromium();
   try {
@@ -333,6 +333,8 @@ test("weather colors remain readable and wind fits below the precipitation time 
               items: {
                 ...stress.weather.items,
                 icon,
+                high: -99,
+                low: -100,
                 source: "Open-Meteo",
                 rainChance: 100,
                 wind: 150,
@@ -351,6 +353,26 @@ test("weather colors remain readable and wind fits below the precipitation time 
         }),
         [background, color],
       );
+      const extrema = await weather
+        .locator(".extrema strong")
+        .evaluateAll((values) =>
+          values.map((value) => {
+            const style = getComputedStyle(value);
+            return [
+              value.textContent,
+              style.color,
+              parseFloat(style.fontSize) >= 21,
+              Number(style.fontWeight) >= 700,
+            ];
+          }),
+        );
+      assert.deepEqual(extrema, [
+        ["−99°", color, true, true],
+        ["−100°", color, true, true],
+      ]);
+      const extremaBox = (await weather.locator(".extrema").boundingBox())!;
+      const high = (await weather.getByText("最高 −99°").boundingBox())!;
+      const low = (await weather.getByText("最低 −100°").boundingBox())!;
       const precipitation = (await weather
         .getByText("降水確率（現在の時間帯）", { exact: true })
         .boundingBox())!;
@@ -364,6 +386,9 @@ test("weather colors remain readable and wind fits below the precipitation time 
         .getByText("150.0m/s", { exact: true })
         .boundingBox())!;
       const card = (await weather.boundingBox())!;
+      assert.ok(high.x + high.width < low.x);
+      assert.ok(low.x + low.width <= extremaBox.x + extremaBox.width);
+      assert.ok(extremaBox.y + extremaBox.height <= precipitation.y);
       assert.ok(precipitation.x + precipitation.width <= chance.x);
       assert.ok(wind.x + wind.width <= speed.x);
       assert.ok(precipitation.y + precipitation.height <= wind.y);

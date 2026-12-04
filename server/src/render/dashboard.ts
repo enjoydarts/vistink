@@ -78,7 +78,8 @@ h1 { font-size: 27px; white-space: nowrap; }
 .weather-status { flex-shrink: 0; }
 .conditions.compact { font-size: 17px; }
 .weather-status, .sub-status { font-size: 12px; font-weight: 400; }
-.extrema { display: flex; gap: 10px; font-size: 15px; line-height: 27px; white-space: nowrap; }
+.extrema { display: flex; justify-content: space-between; gap: 8px; font-size: 22px; line-height: 27px; white-space: nowrap; }
+.extrema small { font-size: 14px; }
 .details { margin: 0; font-size: 13px; line-height: 26px; white-space: nowrap; }
 .details > div { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
 .details dt small { font-size: 11px; }
@@ -318,7 +319,7 @@ export function dashboardHtml(
 <div class="outside${outside.length > 3 ? " compact" : ""}" data-field="outside">${outside}</div>
 <div class="weather">
 <p class="conditions${(weather?.description.length ?? 0) > 7 ? " compact" : ""}"><span class="cut">${escape(weather?.description ?? "--")}</span> <span class="weather-status">${statuses[data.weather.status]}</span></p>
-<p class="extrema"><span>最高 ${measure(weather?.high, "°")}</span><span>最低 ${measure(weather?.low, "°")}</span></p>
+<p class="extrema"><span><small>最高</small> <strong>${measure(weather?.high, "°")}</strong></span><span><small>最低</small> <strong>${measure(weather?.low, "°")}</strong></span></p>
 <dl class="details">
 <div><dt>降水確率<small>（${weather?.source ? "現在の時間帯" : "次の1h"}）</small></dt><dd>${measure(weather?.rainChance, "%")}</dd></div>
 <div><dt>風速</dt><dd>${wind}${wind === "--" ? "" : "<small>m/s</small>"}</dd></div>
