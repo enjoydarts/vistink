@@ -103,7 +103,8 @@ async function download(
   else if (lastModified) headers.set("If-Modified-Since", lastModified);
   const response = await fetcher(url, {
     headers,
-    redirect: "error",
+    // Workerd supports manual redirects. The status checks below reject them.
+    redirect: "manual",
     signal: AbortSignal.timeout(5_000),
   });
   if (response.status === 304 && (etag || lastModified)) {

@@ -50,7 +50,7 @@ test("JMA overview preserves original text and requests an exact official office
       url.href,
       "https://www.jma.go.jp/bosai/forecast/data/overview_forecast/120000.json",
     );
-    assert.equal(init?.redirect, "error");
+    assert.equal(init?.redirect, "manual");
     return Response.json(overview, { headers: { ETag: '"first"' } });
   });
   assert.equal(result.areaCode, "120000");
@@ -109,6 +109,10 @@ test("JMA overview rejects non-office URLs, invalid JSON, invalid dates and HTTP
       headers: { "Content-Type": "application/json" },
     }),
     new Response("{}", { status: 503 }),
+    new Response(null, {
+      status: 302,
+      headers: { Location: "https://example.invalid/overview" },
+    }),
     Response.json(missingOffice),
     Response.json({ ...overview, headlineText: null }),
     Response.json({ ...overview, reportDatetime: "2026-02-30T00:01:00+09:00" }),
@@ -152,7 +156,7 @@ test("JMA uses the latest observed map, converts its UTC identifier and reuses k
   const calls: string[] = [];
   const fetcher = async (url: URL, init?: RequestInit) => {
     calls.push(url.href);
-    assert.equal(init?.redirect, "error");
+    assert.equal(init?.redirect, "manual");
     if (url.pathname.endsWith("/list.json")) {
       const headers = new Headers(init?.headers);
       if (headers.get("If-None-Match") === '"observation"')
