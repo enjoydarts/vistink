@@ -6,6 +6,7 @@ import { fixtureDashboard } from "../fixtures/frame.ts";
 import { encodeFrame, sha256 } from "../src/frame.ts";
 import type { LocationUpdate } from "../src/location.ts";
 import { openChromium } from "../src/render/local-chromium.ts";
+import { defaultPageConfig, type PageId } from "../src/pages.ts";
 import { palette } from "../src/render/palette.ts";
 import { frameApp, type FrameServices } from "../src/routes/frame.ts";
 
@@ -19,6 +20,7 @@ test("the protected Studio shows the exact six colors and submits a same-origin 
   const digest = await sha256(frame);
   const device = "x".repeat(64);
   let location: LocationUpdate | undefined;
+  let selection: PageId | undefined;
   const services: FrameServices = {
     deviceTokens: JSON.stringify({ [device]: "0".repeat(64) }),
     now: () => new Date("2026-12-02T11:00:00Z"),
@@ -82,6 +84,13 @@ test("the protected Studio shows the exact six colors and submits a same-origin 
       location = update;
     },
     requestRefresh: async () => {},
+    pages: {
+      read: async () => defaultPageConfig,
+      update: async () => {},
+      select: async (_id, page) => {
+        selection = page;
+      },
+    },
   };
   try {
     const browser = await openChromium();
@@ -91,6 +100,32 @@ test("the protected Studio shows the exact six colors and submits a same-origin 
         colorScheme: "light",
       });
       await page.goto(origin + "/v1/devices/" + device + "/preview");
+      const navigation = page.getByRole("navigation", { name: "Studio" });
+      assert.equal(
+        await navigation
+          .getByRole("link", { name: "画面プレビュー" })
+          .getAttribute("href", { timeout: 1000 }),
+        "#frame-heading",
+      );
+      const preview = page.getByRole("region", { name: "最新生成フレーム" });
+      const locationPanel = page.getByRole("region", { name: "滞在先の変更" });
+      for (const width of [320, 375, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        assert.equal(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+          width,
+        );
+        const frameBox = await preview.boundingBox();
+        const locationBox = await locationPanel.boundingBox();
+        assert.ok(frameBox && locationBox);
+        assert.ok(
+          width === 1440
+            ? frameBox.x + frameBox.width < locationBox.x
+            : frameBox.y + frameBox.height < locationBox.y,
+          "keeps tools next to the preview on desktop and below it on mobile",
+        );
+      }
+      await page.setViewportSize({ width: 375, height: 812 });
       const logo = page.getByRole("img", { name: "Vistink", exact: true });
       await logo.evaluate((image: HTMLImageElement) => image.decode());
       for (const colorScheme of ["light", "dark"] as const) {
@@ -177,6 +212,17 @@ test("the protected Studio shows the exact six colors and submits a same-origin 
       assert.equal(
         await page.evaluate(() => document.documentElement.scrollWidth),
         375,
+      );
+      await navigation.getByRole("link", { name: "ページ設定" }).click();
+      assert.equal(new URL(page.url()).hash, "#pages-heading");
+      await page.getByLabel("プレビューするページ").selectOption("nikkei");
+      await page.getByRole("button", { name: "保存済み画像を表示" }).click();
+      assert.equal(new URL(page.url()).searchParams.get("page"), "nikkei");
+      await page.getByRole("button", { name: /^次回通信で/ }).click();
+      assert.equal(selection, "nikkei");
+      assert.equal(
+        await page.getByRole("status").textContent(),
+        "端末の次回通信時に表示するページを指定しました。",
       );
       await page.getByLabel("緯度").fill("35.1234");
       await page.getByLabel("経度").fill("140.2345");

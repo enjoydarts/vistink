@@ -3,7 +3,7 @@ import { accepts } from "hono/accepts";
 import { html } from "hono/html";
 import { registeredDeviceIds } from "../auth/device.ts";
 import { readBounded } from "../body.ts";
-import { brandPath, studioTitle, tagline } from "../brand.ts";
+import { brandPath, tagline } from "../brand.ts";
 import { verifiedFramePayload } from "../frame.ts";
 import { locationFields, type LocationUpdate } from "../location.ts";
 import { marketIds, marketInstruments, type MarketId } from "../market.ts";
@@ -26,6 +26,7 @@ import {
 } from "../pages.ts";
 import { height, width } from "../render/dashboard.ts";
 import { palette } from "../render/palette.ts";
+import { studioLayout, type StudioSection } from "../render/studio.ts";
 import type { FrameServices } from "./frame.ts";
 
 export interface StudioServices {
@@ -118,202 +119,6 @@ function studioResponse(context: StudioContext) {
   return nonce;
 }
 
-function layout(
-  nonce: string,
-  origin: string,
-  content: ReturnType<typeof html>,
-) {
-  return html`<!doctype html>
-    <html lang="ja" prefix="og: https://ogp.me/ns#">
-      <meta charset="utf-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1" />
-      <title>${studioTitle}</title>
-      <link rel="icon" href="${brandPath.favicon}" />
-      <link
-        rel="apple-touch-icon"
-        sizes="180x180"
-        href="${brandPath.appleTouchIcon}"
-      />
-      <link
-        rel="manifest"
-        href="${brandPath.manifest}"
-        crossorigin="use-credentials"
-      />
-      <meta property="og:title" content="${studioTitle}" />
-      <meta property="og:description" content="${tagline}" />
-      <meta property="og:type" content="website" />
-      <meta property="og:url" content="${origin}/" />
-      <meta property="og:image" content="${origin + brandPath.socialImage}" />
-      <meta property="og:image:width" content="1200" />
-      <meta property="og:image:height" content="630" />
-      <meta property="og:image:alt" content="Vistink" />
-      <style nonce="${nonce}">
-        :root {
-          color-scheme: light;
-          font:
-            16px/1.6 system-ui,
-            sans-serif;
-          --text: #181b1c;
-          --page: #f3f1eb;
-          --surface: #fff;
-          --border: #d9d9ce;
-          --control-border: #797c73;
-          --action: #253c32;
-          --action-text: #fff;
-          --status: #257049;
-          color: var(--text);
-          background: var(--page);
-        }
-        @media (prefers-color-scheme: dark) {
-          :root {
-            color-scheme: dark;
-            --text: #f3f1eb;
-            --page: #181b1c;
-            --surface: #232827;
-            --border: #54605a;
-            --control-border: #8e9b94;
-            --action: #c4e0d0;
-            --action-text: #253c32;
-            --status: #8fbc9f;
-          }
-        }
-        body {
-          margin: 0;
-        }
-        main {
-          width: min(50rem, calc(100% - 2rem));
-          margin: 2.5rem auto;
-          overflow-wrap: anywhere;
-        }
-        h1 {
-          font-size: clamp(1.6rem, 4vw, 2rem);
-          letter-spacing: -0.025em;
-        }
-        .studio-brand {
-          display: flex;
-          flex-wrap: wrap;
-          align-items: center;
-          gap: 0.5rem 0.75rem;
-        }
-        .studio-brand img,
-        .frame-wait img {
-          display: block;
-          height: auto;
-        }
-        @media (prefers-color-scheme: dark) {
-          .studio-logo {
-            /* The 240px artwork has a gap at x=80 between the mark and type. */
-            --wordmark-start: calc(100% / 3);
-            position: relative;
-          }
-          .studio-logo img {
-            clip-path: inset(0 calc(100% - var(--wordmark-start)) 0 0);
-          }
-          .studio-logo::after {
-            content: "";
-            position: absolute;
-            inset: 0;
-            background: url("${brandPath.logo}") 0 0 / 100% 100% no-repeat;
-            clip-path: inset(0 0 0 var(--wordmark-start));
-            filter: invert(1);
-          }
-        }
-        .frame-wait {
-          display: flex;
-          align-items: center;
-          gap: 0.65rem;
-        }
-        h2 {
-          font-size: 1.1rem;
-          margin-top: 0;
-        }
-        section {
-          padding: 1rem;
-          margin: 1rem 0;
-          background: var(--surface);
-          border: 1px solid var(--border);
-          border-radius: 0.65rem;
-        }
-        canvas {
-          display: block;
-          width: 100%;
-          height: auto;
-          border: 1px solid var(--border);
-          box-sizing: border-box;
-        }
-        .coordinates {
-          display: grid;
-          gap: 0.65rem 1rem;
-          grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
-        }
-        .market-table {
-          overflow-x: auto;
-        }
-        .market-table table {
-          width: 100%;
-          border-collapse: collapse;
-          white-space: nowrap;
-        }
-        .market-table :is(th, td) {
-          padding: 0.25rem 0.65rem 0.25rem 0;
-          text-align: left;
-          border-bottom: 1px solid var(--border);
-        }
-        label {
-          display: block;
-        }
-        input,
-        select,
-        button {
-          font: inherit;
-          box-sizing: border-box;
-          border: 1px solid var(--control-border);
-          border-radius: 0.3rem;
-          padding: 0.4rem 0.55rem;
-        }
-        input {
-          display: block;
-          width: 100%;
-        }
-        input[type="checkbox"] {
-          display: inline;
-          width: auto;
-        }
-        button {
-          margin-top: 0.7rem;
-          background: var(--action);
-          border-color: var(--action);
-          color: var(--action-text);
-          cursor: pointer;
-        }
-        a {
-          color: var(--action);
-        }
-        [role="status"] {
-          padding-left: 0.75rem;
-          border-left: 3px solid var(--status);
-        }
-      </style>
-      <main>
-        <header>
-          <h1 class="studio-brand">
-            <span class="studio-logo">
-              <img
-                src="${brandPath.logo}"
-                alt="Vistink"
-                width="120"
-                height="32"
-              />
-            </span>
-            <span>Studio</span>
-          </h1>
-        </header>
-        ${content}
-        <footer><a href="/about">Vistinkについて</a></footer>
-      </main>
-    </html>`;
-}
-
 const studioProblems = {
   authentication_required: [
     401,
@@ -345,13 +150,14 @@ function studioProblem(
     }) === "text/html"
   ) {
     return context.html(
-      layout(
+      studioLayout(
         studioResponse(context),
         studio.origin,
-        html`<section>
-          <h2>${status}</h2>
-          <p>${message}</p>
-        </section>`,
+        html`<header class="page-header"><h1>${status}</h1></header>
+          <section class="card info-card">
+            <p>${message}</p>
+            <a class="button button-secondary" href="/">端末一覧へ</a>
+          </section>`,
       ),
       status,
     );
@@ -407,13 +213,61 @@ function marketPanel(
     "shared-usage": "アカウントの消費がVistinkの予約消費を上回っています。",
   };
   return html`
-    <section aria-labelledby="market-heading">
-      <h2 id="market-heading">市場データ</h2>
-      ${message ? html`<p role="status">${message}</p>` : ""}
-      <p>
-        <a href="https://eodhd.com/">EODHD</a> ・ 最終処理
-        ${dateTime(snapshot?.refreshedAt || null)}
-      </p>
+    <section class="card market-card" aria-labelledby="market-heading">
+      <div class="section-header">
+        <div>
+          <h2 id="market-heading">市場データ</h2>
+          <p class="frame-meta">
+            <a href="https://eodhd.com/">EODHD</a> ・ 最終処理
+            ${dateTime(snapshot?.refreshedAt || null)}
+          </p>
+        </div>
+        ${usageAction ? html`<form method="post" action="${usageAction}"><button class="button-secondary">使用量を確認</button></form>` : ""}
+      </div>
+      ${message ? html`<p class="notice" role="status">${message}</p>` : ""}
+      ${
+        budget || account
+          ? html`<dl class="market-stats">
+              ${
+                budget
+                  ? html`<div class="stat">
+                      <dt>Vistinkの予約消費（UTC ${budget.day}）</dt>
+                      <dd>${budget.normalUnits} / 150 <small>コール</small></dd>
+                      <dd class="stat-note">
+                        予備 ${budget.reserveUnits} / 12 コール
+                      </dd>
+                    </div>`
+                  : ""
+              }
+              ${
+                account
+                  ? html`<div class="stat">
+                        <dt>EODHDの日次枠の消費</dt>
+                        <dd>
+                          ${account.apiRequests.toLocaleString("ja-JP")} /
+                          ${account.dailyRateLimit.toLocaleString("ja-JP")}
+                          <small>コール</small>
+                        </dd>
+                        <dd class="stat-note">
+                          UTC
+                          ${account.apiRequestsDate}${account.apiRequestsDate < utcDate ? "・前回の日次枠" : ""}
+                        </dd>
+                      </div>
+                      <div class="stat">
+                        <dt>追加残高</dt>
+                        <dd>
+                          ${account.extraLimit.toLocaleString("ja-JP")}
+                          <small>コール</small>
+                        </dd>
+                        <dd class="stat-note">
+                          残高の取得日時 ${dateTime(usage?.observedAt)}
+                        </dd>
+                      </div>`
+                  : ""
+              }
+            </dl>`
+          : ""
+      }
       ${
         snapshot
           ? html`
@@ -465,7 +319,14 @@ function marketPanel(
                             ${quote ? (quote.kind === "daily" ? "日次終値" : "遅延値") : "—"}
                           </td>
                           <td>${marketState}</td>
-                          <td>${status} ${marketError(entry.error)}</td>
+                          <td>
+                            <span
+                              class="market-status"
+                              data-status="${item.status}"
+                              >${status}</span
+                            >
+                            ${marketError(entry.error)}
+                          </td>
                         </tr>
                       `;
                     })}
@@ -475,46 +336,22 @@ function marketPanel(
             `
           : html`<p>市場データはまだ取得されていません。</p>`
       }
-      ${snapshot?.failure ? html`<p role="status">${marketError(snapshot.failure)}</p>` : ""}
-      ${
-        budget
-          ? html`
-              <p>
-                Vistinkの予約消費（UTC ${budget.day}） 通常
-                ${budget.normalUnits} / 150 ・予備 ${budget.reserveUnits} / 12
-                コール
-              </p>
-            `
-          : ""
-      }
-      ${
-        account
-          ? html`
-              <p>
-                EODHDの日次枠の消費
-                ${account.apiRequests.toLocaleString("ja-JP")} /
-                ${account.dailyRateLimit.toLocaleString("ja-JP")} コール （UTC
-                ${account.apiRequestsDate}
-                ${account.apiRequestsDate < utcDate ? "・前回の日次枠" : ""}）
-                ・追加残高 ${account.extraLimit.toLocaleString("ja-JP")} コール
-              </p>
-              <p>残高の取得日時 ${dateTime(usage?.observedAt)}</p>
-            `
-          : ""
-      }
-      ${usage?.warnings.filter((warning) => warning !== "stale-day").map((warning) => html`<p role="status">${warnings[warning]}</p>`) ?? ""}
-      ${usage?.failure ? html`<p role="status">残高取得 ${marketError(usage.failure)}</p>` : ""}
-      ${
-        history !== undefined
-          ? html`<p>
-              選択ページの日次履歴 最終取引日 ${history?.lastTradingDate ?? "—"}
-              ・取得日時 ${dateTime(history?.fetchedAt)}
-              ${history?.status === "stale" ? "・古い情報" : ""}
-              ${history?.error ? marketError(history.error) : ""}
-            </p>`
-          : ""
-      }
-      ${usageAction ? html`<form method="post" action="${usageAction}"><button>使用量を確認</button></form>` : ""}
+      <div class="market-notes">
+        ${snapshot?.failure ? html`<p class="notice notice-warning" role="status">${marketError(snapshot.failure)}</p>` : ""}
+        ${usage?.warnings.filter((warning) => warning !== "stale-day").map((warning) => html`<p class="notice notice-warning" role="status">${warnings[warning]}</p>`) ?? ""}
+        ${usage?.failure ? html`<p class="notice notice-warning" role="status">残高取得 ${marketError(usage.failure)}</p>` : ""}
+        ${
+          history !== undefined
+            ? html`<p class="muted">
+                選択ページの日次履歴 最終取引日
+                ${history?.lastTradingDate ?? "—"} ・取得日時
+                ${dateTime(history?.fetchedAt)}
+                ${history?.status === "stale" ? "・古い情報" : ""}
+                ${history?.error ? marketError(history.error) : ""}
+              </p>`
+            : ""
+        }
+      </div>
     </section>
   `;
 }
@@ -526,24 +363,26 @@ function pageControls(
   weather: boolean,
 ) {
   return html`
-    <section aria-labelledby="pages-heading">
+    <section class="card" aria-labelledby="pages-heading">
       <h2 id="pages-heading">端末のページ</h2>
-      <form method="get" action="${path}">
-        <label for="preview-page">プレビューするページ</label>
-        <select id="preview-page" name="page">
-          ${pageOrder(config.order, weather).map((item) => html`<option value="${item}" ${item === page ? "selected" : ""}>${pageLabel(item)}</option>`)}
-        </select>
-        <button>保存済み画像を表示</button>
+      <form class="form-stack" method="get" action="${path}">
+        <div>
+          <label for="preview-page">プレビューするページ</label>
+          <select id="preview-page" name="page">
+            ${pageOrder(config.order, weather).map((item) => html`<option value="${item}" ${item === page ? "selected" : ""}>${pageLabel(item)}</option>`)}
+          </select>
+        </div>
+        <button class="button-secondary">保存済み画像を表示</button>
       </form>
-      <form method="post" action="${path}/page">
+      <form class="form-stack" method="post" action="${path}/page">
         <input type="hidden" name="page" value="${page}" />
         <button>次回通信で ${pageLabel(page)} を表示</button>
       </form>
       <details>
         <summary>切替順と定期更新の設定</summary>
         ${weather ? html`<p>天気ページは対応ファームウェアでホームの直後に表示されます。</p>` : ""}
-        <form method="post" action="${path}/page-order">
-          <div class="coordinates">
+        <form class="form-stack" method="post" action="${path}/page-order">
+          <div class="page-order">
             ${config.order.map(
               (selected, index) => html`
                 <label
@@ -571,10 +410,178 @@ function pageControls(
   `;
 }
 
+function framePanel(
+  nonce: string,
+  path: string,
+  page: PageId,
+  payload: Uint8Array | null,
+  renderedAt: string | undefined,
+  studio: StudioServices,
+) {
+  const timestamp = renderedAt ? new Date(renderedAt) : null;
+  const savedTime =
+    payload && timestamp && Number.isFinite(timestamp.getTime())
+      ? timestamp
+      : null;
+  const sources =
+    page === "weather" ||
+    studio.openMeteoEnabled ||
+    studio.reverseGeocodingEnabled;
+  return html`
+    <section class="card frame-card" aria-labelledby="frame-heading">
+      <div class="section-header">
+        <div>
+          <h2 id="frame-heading">最新生成フレーム</h2>
+          <p class="frame-meta">
+            <span class="frame-label">${pageLabel(page)}</span> · ${width} ×
+            ${height}
+            ${savedTime ? html` · <time datetime="${savedTime.toISOString()}">${locationClock.format(savedTime)} JST</time>` : ""}
+          </p>
+        </div>
+        <form
+          method="post"
+          action="${path}/refresh${page === "home" ? "" : "?page=" + page}"
+        >
+          <button class="button-secondary">次回取得時に再生成</button>
+        </form>
+      </div>
+      <figure class="frame-visual">
+        <div class="frame-stage">
+          ${
+            payload
+              ? html`<div class="frame-shell">
+                  <canvas
+                    id="frame"
+                    width="${width}"
+                    height="${height}"
+                    role="img"
+                    aria-label="最新生成フレーム"
+                    data-packed="${Buffer.from(payload).toString("base64")}"
+                  ></canvas>
+                </div>`
+              : html`<p class="frame-wait">
+                  <img src="${brandPath.icon}" alt="" width="32" height="32" />
+                  次回のフレーム取得後にプレビューを表示します。
+                </p>`
+          }
+        </div>
+        ${
+          payload && sources
+            ? html`<figcaption class="frame-caption">
+                ${
+                  page === "weather"
+                    ? html`<p class="source">
+                        出典：気象庁
+                        <a href="https://www.jma.go.jp/bosai/forecast/"
+                          >天気概況</a
+                        >・
+                        <a href="https://www.jma.go.jp/bosai/weather_map/"
+                          >実況地上天気図</a
+                        >（天気図は表示用に加工）
+                      </p>`
+                    : studio.openMeteoEnabled
+                      ? html`<p class="source">
+                          天気データの出典
+                          <a href="https://open-meteo.com/">Open-Meteo</a>
+                          （表示用に加工・<a
+                            href="https://creativecommons.org/licenses/by/4.0/"
+                            >CC BY 4.0</a
+                          >）
+                        </p>`
+                      : ""
+                }
+                ${
+                  studio.reverseGeocodingEnabled
+                    ? html`<p class="source">
+                        地点名の出典
+                        <a href="https://nlftp.mlit.go.jp/isj/"
+                          >「位置参照情報ダウンロードサービス」（国土交通省）</a
+                        >を加工して作成
+                      </p>`
+                    : ""
+                }
+              </figcaption>`
+            : ""
+        }
+      </figure>
+      ${
+        payload
+          ? html`<script nonce="${nonce}">
+              const canvas = document.getElementById("frame");
+              const context = canvas.getContext("2d");
+              const image = context.createImageData(
+                canvas.width,
+                canvas.height,
+              );
+              const packed = atob(canvas.dataset.packed);
+              const palette = ${JSON.stringify(palette)};
+              for (let index = 0; index < packed.length; index++) {
+                const byte = packed.charCodeAt(index);
+                const offset = index * 8;
+                image.data.set(palette[byte >> 4], offset);
+                image.data[offset + 3] = 255;
+                image.data.set(palette[byte & 15], offset + 4);
+                image.data[offset + 7] = 255;
+              }
+              context.putImageData(image, 0, 0);
+              delete canvas.dataset.packed;
+            </script>`
+          : ""
+      }
+    </section>
+  `;
+}
+
+function locationPanel(path: string, observedAt: number | null | undefined) {
+  const locationDate = observedAt == null ? null : new Date(observedAt);
+  return html`
+    <section class="card" aria-labelledby="location-heading">
+      <h2 id="location-heading">滞在先の変更</h2>
+      <p class="muted location-meta">
+        最終位置更新
+        ${
+          locationDate
+            ? html`<time datetime="${locationDate.toISOString()}"
+                >${locationClock.format(locationDate)}（JST）</time
+              >`
+            : observedAt === null
+              ? "未登録"
+              : "取得不可"
+        }
+      </p>
+      <form class="form-stack" method="post" action="${path}/location">
+        <div class="coordinate-grid">
+          <label
+            >緯度<input
+              name="latitude"
+              type="number"
+              min="-90"
+              max="90"
+              step="any"
+              required
+          /></label>
+          <label
+            >経度<input
+              name="longitude"
+              type="number"
+              min="-180"
+              max="180"
+              step="any"
+              required
+          /></label>
+        </div>
+        <label>地点名（任意）<input name="label" maxlength="80" /></label>
+        <button class="button-secondary">地点を保存</button>
+      </form>
+    </section>
+  `;
+}
+
 function previewPage(
   context: StudioContext,
   id: string,
   payload: Uint8Array | null,
+  renderedAt: string | undefined,
   observedAt: number | null | undefined,
   market: MarketSnapshot | null | undefined,
   page: PageId,
@@ -583,9 +590,9 @@ function previewPage(
   currentUsage: MarketUsageSummary | null | undefined,
 ) {
   const nonce = studioResponse(context);
+  const studio = context.var.studio;
   const path = previewPath(id);
   const saved = context.req.query("saved");
-  const locationDate = observedAt == null ? null : new Date(observedAt);
   const message =
     saved === "location"
       ? "地点を保存しました。"
@@ -596,98 +603,37 @@ function previewPage(
           : saved === "page-order"
             ? "ページ設定を保存しました。"
             : null;
+  const sections: StudioSection[] = ["frame"];
+  if (config) sections.push("pages");
+  sections.push("location");
+  if (market !== undefined) sections.push("market");
+
   return context.html(
-    layout(
+    studioLayout(
       nonce,
-      context.var.studio.origin,
+      studio.origin,
       html`
-        <p><a href="/">端末一覧</a> / ${id}</p>
-        ${message ? html`<p role="status">${message}</p>` : ""}
-        ${config ? pageControls(path, page, config, !!context.env.buildWeatherOutlook) : ""}
-        <section aria-labelledby="frame-heading">
-          <h2 id="frame-heading">最新生成フレーム</h2>
-          ${
-            payload
-              ? html`
-                  <canvas
-                    id="frame"
-                    width="${width}"
-                    height="${height}"
-                    role="img"
-                    aria-label="最新生成フレーム"
-                    data-packed="${Buffer.from(payload).toString("base64")}"
-                  ></canvas>
-                  ${
-                    page === "weather"
-                      ? html`<p>
-                          出典：気象庁
-                          <a href="https://www.jma.go.jp/bosai/forecast/"
-                            >天気概況</a
-                          >・
-                          <a href="https://www.jma.go.jp/bosai/weather_map/"
-                            >実況地上天気図</a
-                          >（天気図は表示用に加工）
-                        </p>`
-                      : context.var.studio.openMeteoEnabled
-                        ? html`<p>
-                            天気データの出典
-                            <a href="https://open-meteo.com/">Open-Meteo</a>
-                            （表示用に加工・<a
-                              href="https://creativecommons.org/licenses/by/4.0/"
-                              >CC BY 4.0</a
-                            >）
-                          </p>`
-                        : ""
-                  }
-                  ${
-                    context.var.studio.reverseGeocodingEnabled
-                      ? html`<p>
-                          地点名の出典
-                          <a href="https://nlftp.mlit.go.jp/isj/"
-                            >「位置参照情報ダウンロードサービス」（国土交通省）</a
-                          >を加工して作成
-                        </p>`
-                      : ""
-                  }
-                  <script nonce="${nonce}">
-                    const canvas = document.getElementById("frame");
-                    const context = canvas.getContext("2d");
-                    const image = context.createImageData(
-                      canvas.width,
-                      canvas.height,
-                    );
-                    const packed = atob(canvas.dataset.packed);
-                    const palette = ${JSON.stringify(palette)};
-                    for (let index = 0; index < packed.length; index++) {
-                      const byte = packed.charCodeAt(index);
-                      const offset = index * 8;
-                      image.data.set(palette[byte >> 4], offset);
-                      image.data[offset + 3] = 255;
-                      image.data.set(palette[byte & 15], offset + 4);
-                      image.data[offset + 7] = 255;
-                    }
-                    context.putImageData(image, 0, 0);
-                    delete canvas.dataset.packed;
-                  </script>
-                `
-              : html`<p class="frame-wait">
-                  <img src="${brandPath.icon}" alt="" width="24" height="24" />
-                  次回のフレーム取得後にプレビューを表示します。
-                </p>`
-          }
-          <form
-            method="post"
-            action="${path}/refresh${page === "home" ? "" : "?page=" + page}"
-          >
-            <button>次回取得時に再生成</button>
-          </form>
-        </section>
+        <header class="page-header">
+          <p class="breadcrumb">
+            <a href="/">端末一覧</a><span aria-hidden="true">/</span
+            ><span>reTerminal E1002</span>
+          </p>
+          <h1>${id}</h1>
+        </header>
+        ${message ? html`<p class="notice" role="status">${message}</p>` : ""}
+        <div class="device-workspace">
+          ${framePanel(nonce, path, page, payload, renderedAt, studio)}
+          <div class="device-tools">
+            ${config ? pageControls(path, page, config, !!context.env.buildWeatherOutlook) : ""}
+            ${locationPanel(path, observedAt)}
+          </div>
+        </div>
         ${
           market !== undefined
             ? marketPanel(
                 market,
                 context.env.now().getTime(),
-                context.var.studio.refreshMarketUsage
+                studio.refreshMarketUsage
                   ? path +
                       "/market-usage" +
                       (page === "home" ? "" : "?page=" + page)
@@ -698,46 +644,8 @@ function previewPage(
               )
             : ""
         }
-        <section aria-labelledby="location-heading">
-          <h2 id="location-heading">滞在先の変更</h2>
-          <p>
-            最終位置更新
-            ${
-              locationDate
-                ? html`<time datetime="${locationDate.toISOString()}"
-                    >${locationClock.format(locationDate)}（JST）</time
-                  >`
-                : observedAt === null
-                  ? "未登録"
-                  : "取得不可"
-            }
-          </p>
-          <form method="post" action="${path}/location">
-            <div class="coordinates">
-              <label
-                >緯度<input
-                  name="latitude"
-                  type="number"
-                  min="-90"
-                  max="90"
-                  step="any"
-                  required
-              /></label>
-              <label
-                >経度<input
-                  name="longitude"
-                  type="number"
-                  min="-180"
-                  max="180"
-                  step="any"
-                  required
-              /></label>
-            </div>
-            <label>地点名（任意）<input name="label" maxlength="80" /></label>
-            <button>地点を保存</button>
-          </form>
-        </section>
       `,
+      sections,
     ),
   );
 }
@@ -749,25 +657,35 @@ studioApp.get("/", async (context) => {
   if (rejected) return rejected;
   const ids = registeredDeviceIds(context.env.deviceTokens);
   if (ids.length === 1) return context.redirect(previewPath(ids[0]), 303);
-  const nonce = studioResponse(context);
   return context.html(
-    layout(
-      nonce,
+    studioLayout(
+      studioResponse(context),
       studio.origin,
-      ids.length
-        ? html`<ul>
-            ${ids.map((id) => html`<li><a href="${previewPath(id)}">${id}</a></li>`)}
-          </ul>`
-        : html`<section>
-            <h2>初期セットアップ</h2>
-            <p>登録済みの端末がありません。</p>
-            <p>
-              <a
-                href="https://github.com/enjoydarts/vistink/blob/main/docs/setup.md#e1002をusbで登録する"
-                >E1002をUSBで登録する</a
-              >
-            </p>
-          </section>`,
+      html`
+        <header class="page-header"><h1>端末一覧</h1></header>
+        ${
+          ids.length
+            ? html`<ul class="device-list">
+                ${ids.map(
+                  (id) =>
+                    html`<li>
+                      <a class="card" href="${previewPath(id)}"
+                        >${id}<span aria-hidden="true">→</span></a
+                      >
+                    </li>`,
+                )}
+              </ul>`
+            : html`<section class="card info-card">
+                <h2>初期セットアップ</h2>
+                <p>登録済みの端末がありません。</p>
+                <a
+                  class="button"
+                  href="https://github.com/enjoydarts/vistink/blob/main/docs/setup.md#e1002をusbで登録する"
+                  >E1002をUSBで登録する</a
+                >
+              </section>`
+        }
+      `,
     ),
   );
 });
@@ -778,14 +696,13 @@ studioApp.get("/about", async (context) => {
   const rejected = await studioAccess(context, studio);
   if (rejected) return rejected;
   return context.html(
-    layout(
+    studioLayout(
       studioResponse(context),
       studio.origin,
       html`
-        <p><a href="/">端末一覧</a></p>
-        <section>
-          <h2>Vistinkについて</h2>
-          <p>${tagline}</p>
+        <header class="page-header"><h1>Vistinkについて</h1></header>
+        <section class="card info-card">
+          <h2>${tagline}</h2>
           <p>必要な情報を、いつもそこに。</p>
           <p>
             <a href="https://vistink.com/">vistink.com</a>
@@ -841,6 +758,7 @@ studioApp.get("/v1/devices/:id/preview", async (context) => {
     context,
     id,
     payload,
+    frame?.renderedAt,
     observedAt,
     market,
     page,

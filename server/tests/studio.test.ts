@@ -369,7 +369,8 @@ test("usage refresh shows the latest account observation and the reason for keep
     ["failed", /使用量を取得できませんでした/],
   ] as const;
   const current = await h.request(origin + preview, { headers: access });
-  assert.match(await current.text(), /追加残高 1,234 コール/);
+  const extraLimit = /追加残高<\/dt>\s*<dd>\s*1,234\s*<small>コール/;
+  assert.match(await current.text(), extraLimit);
   for (const [outcome, message] of outcomes) {
     studio.refreshMarketUsage = async () => outcome;
     const unauthenticated = await h.request(url, { method: "POST" });
@@ -383,7 +384,10 @@ test("usage refresh shows the latest account observation and the reason for keep
     assert.match(redirect, /usage=.*&page=vix#market-heading$/);
     const html = await (await h.request(redirect, { headers: access })).text();
     assert.match(html, message);
-    assert.match(html, /EODHDの日次枠の消費\s+20\s*\/\s*20 コール/);
-    assert.match(html, /追加残高 1,234 コール/);
+    assert.match(
+      html,
+      /EODHDの日次枠の消費<\/dt>\s*<dd>\s*20\s*\/\s*20\s*<small>コール/,
+    );
+    assert.match(html, extraLimit);
   }
 });
