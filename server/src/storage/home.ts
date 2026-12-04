@@ -29,6 +29,7 @@ export interface Cached<T> {
 }
 export interface Home {
   location: Location | null;
+  weatherOffice?: { office: string | null; retryAt: number };
   cycrioIdentity: string | null;
   sources: { [Key in Source]: Cached<Sources[Key]> };
 }
@@ -86,6 +87,7 @@ export function renewLocation(
   if (moved) {
     home.sources.weather = empty();
     home.sources.geocode = empty();
+    delete home.weatherOffice;
   }
   return "updated";
 }

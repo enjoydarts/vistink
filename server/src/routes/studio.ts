@@ -20,6 +20,7 @@ import {
   isPageId,
   marketPageId,
   pageConfig,
+  pageOrder,
   type PageConfig,
   type PageId,
 } from "../pages.ts";
@@ -94,6 +95,7 @@ function previewPath(id: string) {
 
 function pageLabel(page: PageId) {
   if (page === "home") return "ホーム";
+  if (page === "weather") return "天気概況・天気図";
   if (page === "nasdaq") return "NASDAQ総合";
   return marketInstruments[marketPageId(page)].name;
 }
@@ -517,14 +519,19 @@ function marketPanel(
   `;
 }
 
-function pageControls(path: string, page: PageId, config: PageConfig) {
+function pageControls(
+  path: string,
+  page: PageId,
+  config: PageConfig,
+  weather: boolean,
+) {
   return html`
     <section aria-labelledby="pages-heading">
       <h2 id="pages-heading">端末のページ</h2>
       <form method="get" action="${path}">
         <label for="preview-page">プレビューするページ</label>
         <select id="preview-page" name="page">
-          ${config.order.map((item) => html`<option value="${item}" ${item === page ? "selected" : ""}>${pageLabel(item)}</option>`)}
+          ${pageOrder(config.order, weather).map((item) => html`<option value="${item}" ${item === page ? "selected" : ""}>${pageLabel(item)}</option>`)}
         </select>
         <button>保存済み画像を表示</button>
       </form>
@@ -534,6 +541,7 @@ function pageControls(path: string, page: PageId, config: PageConfig) {
       </form>
       <details>
         <summary>切替順と定期更新の設定</summary>
+        ${weather ? html`<p>天気ページは対応ファームウェアでホームの直後に表示されます。</p>` : ""}
         <form method="post" action="${path}/page-order">
           <div class="coordinates">
             ${config.order.map(
@@ -595,7 +603,7 @@ function previewPage(
       html`
         <p><a href="/">端末一覧</a> / ${id}</p>
         ${message ? html`<p role="status">${message}</p>` : ""}
-        ${config ? pageControls(path, page, config) : ""}
+        ${config ? pageControls(path, page, config, !!context.env.buildWeatherOutlook) : ""}
         <section aria-labelledby="frame-heading">
           <h2 id="frame-heading">最新生成フレーム</h2>
           ${
@@ -610,16 +618,26 @@ function previewPage(
                     data-packed="${Buffer.from(payload).toString("base64")}"
                   ></canvas>
                   ${
-                    context.var.studio.openMeteoEnabled
+                    page === "weather"
                       ? html`<p>
-                          天気データの出典
-                          <a href="https://open-meteo.com/">Open-Meteo</a>
-                          （表示用に加工・<a
-                            href="https://creativecommons.org/licenses/by/4.0/"
-                            >CC BY 4.0</a
-                          >）
+                          出典：気象庁
+                          <a href="https://www.jma.go.jp/bosai/forecast/"
+                            >天気概況</a
+                          >・
+                          <a href="https://www.jma.go.jp/bosai/weather_map/"
+                            >実況地上天気図</a
+                          >（天気図は表示用に加工）
                         </p>`
-                      : ""
+                      : context.var.studio.openMeteoEnabled
+                        ? html`<p>
+                            天気データの出典
+                            <a href="https://open-meteo.com/">Open-Meteo</a>
+                            （表示用に加工・<a
+                              href="https://creativecommons.org/licenses/by/4.0/"
+                              >CC BY 4.0</a
+                            >）
+                          </p>`
+                        : ""
                   }
                   ${
                     context.var.studio.reverseGeocodingEnabled
@@ -808,7 +826,7 @@ studioApp.get("/v1/devices/:id/preview", async (context) => {
       context.var.studio.locationObservedAt().catch(() => undefined),
       context.var.studio.market?.().catch(() => null),
       context.var.studio.pages?.read(id),
-      page === "home"
+      page === "home" || page === "weather"
         ? undefined
         : context.var.studio
             .marketHistory?.(marketPageId(page))

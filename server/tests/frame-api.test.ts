@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fixtureDashboard } from "../fixtures/frame.ts";
 import { fixtureMarketDetail } from "../fixtures/market-detail.ts";
+import type { WeatherOutlook } from "../src/render/weather-outlook.ts";
 import { framePayload, sha256 } from "../src/frame.ts";
 import {
   defaultPageConfig,
@@ -43,6 +44,11 @@ function harness(steps?: string) {
   let samePixels = false;
   let quoteShift = 0;
   let pages = defaultPageConfig;
+  let overviewBody =
+    "山沿いでは雲が広がるでしょう。平野部は晴れる見込みです。".repeat(32);
+  const cachedKey = (id: string, page?: string, part = 1) =>
+    (page && page !== "home" ? id + ":" + page : id) +
+    (part > 1 ? ":" + part : "");
   const services: FrameServices = {
     deviceTokens,
     now: () => new Date(timestamp),
@@ -64,10 +70,34 @@ function harness(steps?: string) {
         position,
       ),
     pageConfig: async () => pages,
-    read: async (id, page) =>
-      cache.get(page && page !== "home" ? id + ":" + page : id) ?? null,
-    write: async (id, stored, page) => {
-      cache.set(page && page !== "home" ? id + ":" + page : id, stored);
+    buildWeatherOutlook: async (
+      now,
+      position,
+      pageCount,
+    ): Promise<WeatherOutlook> => ({
+      renderedAt: now.toISOString(),
+      position,
+      pageCount,
+      areaUnknown: false,
+      overview: {
+        value: {
+          areaCode: "120000",
+          areaName: "千葉県",
+          publishingOffice: "合成気象台",
+          reportedAt: "2026-12-02T17:00:00+09:00",
+          headline: "",
+          body: overviewBody,
+          sourceUrl: "https://example.com/overview",
+        },
+        stale: false,
+        failed: false,
+      },
+      map: { value: null, stale: false, failed: true },
+    }),
+    read: async (id, page, part) =>
+      cache.get(cachedKey(id, page, part)) ?? null,
+    write: async (id, stored, page, part) => {
+      cache.set(cachedKey(id, page, part), stored);
     },
     frameRefreshGeneration: async () => generation,
     render: async (html) => {
@@ -131,6 +161,9 @@ function harness(steps?: string) {
     setPages: (settings: PageConfig) => {
       pages = settings;
     },
+    setOverview: (body: string) => {
+      overviewBody = body;
+    },
   };
 }
 
@@ -161,6 +194,52 @@ test("renders once and returns 204 only for the cached, matching frame digest", 
   assert.equal(old.headers.get("x-frame-sha256"), digest);
   assert.equal(h.rendered.length, 1);
   assert.match(h.rendered[0], /2026\/12\/02 20:00/);
+});
+
+test("negotiated weather is after home and caches each part without time-only repaints", async () => {
+  const h = harness();
+  const home = await h.request({ query: "?page=home&weather=1" });
+  assert.equal(home.status, 200);
+  assert.equal(
+    home.headers.get("X-Vistink-Page-Order"),
+    "home,weather,nikkei,sp500,nasdaq,sox,vix,usdjpy",
+  );
+  assert.equal(home.headers.get("X-Vistink-Weather-Parts"), null);
+  const page = "?page=weather&weather=1";
+  const first = await h.request({ query: page });
+  const last = await h.request({ query: page + "&part=last" });
+  assert.equal(first.status, 200);
+  assert.equal(last.status, 200);
+  const parts = Number(
+    first.headers.get("X-Vistink-Weather-Parts")?.split("/")[1],
+  );
+  assert.ok(parts > 1);
+  assert.equal(
+    last.headers.get("X-Vistink-Weather-Parts"),
+    parts + "/" + parts,
+  );
+  assert.notEqual(
+    first.headers.get("X-Frame-SHA256"),
+    last.headers.get("X-Frame-SHA256"),
+  );
+  const body = JSON.stringify({
+    ...observation,
+    last_frame_sha256: first.headers.get("X-Frame-SHA256"),
+  });
+  h.setTime("2026-12-02T16:00:00Z"); // Across midnight in Japan.
+  const unchanged = await h.request({
+    query: page + "&displayed=weather",
+    body,
+  });
+  assert.equal(unchanged.status, 204);
+  assert.equal(unchanged.headers.get("X-Vistink-Weather-Parts"), "1/" + parts);
+  assert.equal(h.rendered.length, 3);
+  assert.ok(
+    h.cache.has("alpha:weather") && h.cache.has("alpha:weather:" + parts),
+  );
+  h.setOverview("晴れる見込みです。");
+  const clamped = await h.request({ query: page + "&part=" + parts });
+  assert.equal(clamped.headers.get("X-Vistink-Weather-Parts"), "1/1");
 });
 
 test("a timestamp-only market update does not render or repaint", async () => {

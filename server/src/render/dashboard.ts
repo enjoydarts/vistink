@@ -253,6 +253,7 @@ export function deviceFooter(
   timestamp: Date,
   today: string,
   position?: number,
+  pageCount = 7,
 ) {
   const { battery, ssid, ipv4, rssi, version } = device;
   const fill =
@@ -262,7 +263,7 @@ export function deviceFooter(
   return `<footer aria-label="端末情報">
   <span class="network"><svg class="signal" viewBox="0 0 19 17" aria-hidden="true"><path d="M0 17v-4h3v4zm5 0V9h3v8zm5 0V5h3v12zm5 0V1h3v16z" fill="#fff"/></svg>
   <span class="cut" data-field="ssid" title="${escape(ssid ?? "--")}">${escape(ssid ?? "--")}</span></span>
-  <span data-field="ipv4">${escape(ipv4 ?? "--")}</span><span>${measure(rssi, " dBm")}</span>${position === undefined ? "" : `<span class="page-position">${position} / 7</span>`}
+  <span data-field="ipv4">${escape(ipv4 ?? "--")}</span><span>${measure(rssi, " dBm")}</span>${position === undefined ? "" : `<span class="page-position">${position} / ${pageCount}</span>`}
   <time datetime="${timestamp.toISOString()}">更新 ${today.replaceAll("-", "/")} ${clock.format(timestamp)}</time>
   <span class="battery"><svg viewBox="0 0 34 16" aria-hidden="true"><rect x="1" y="1.5" width="29" height="13" rx="1" fill="none" stroke="#fff" stroke-width="1.5"/><rect x="31" y="5" width="3" height="6" fill="#fff"/><rect x="3" y="4" width="${fill}" height="8" fill="#008000"/></svg>${measure(battery, "%")}</span>
   <span class="version cut" title="Vistink v${escape(version ?? "--")}">Vistink v${escape(version ?? "--")}</span></footer>`;

@@ -242,6 +242,17 @@ try:
     assert int(headers["content-length"]) == int(fields[5]) == len(image) == 1024, headers
     assert hashlib.sha256(image).hexdigest().encode() == fields[6] and "transfer-encoding" not in headers
     print("Local OTA: signed LAN fixture, authenticated manifest and image, private assets, fixed length and SHA-256")
+    weather_route = "/v1/devices/e1002-ota/frame?page=weather&weather=1"
+    status, headers, weather_frame = request("POST", weather_route, data, ota_token)
+    assert status == 200 and len(weather_frame) == 192016, (status, weather_frame[:80])
+    weather_digest = hashlib.sha256(weather_frame).hexdigest()
+    assert headers["x-frame-sha256"] == weather_digest
+    assert headers["x-vistink-page-order"] == "home,weather," + page_order.removeprefix("home,")
+    assert headers["x-frame-page"] == "weather" and headers["x-vistink-weather-parts"].startswith("1/")
+    status, headers, weather_frame = request("POST", weather_route + "&displayed=weather",
+        json.dumps({**sample, "last_frame_sha256": weather_digest}), ota_token)
+    assert status == 204 and not weather_frame and "x-vistink-weather-parts" in headers
+    print("Local weather frame: negotiated order, page metadata and cached 204 using synthetic data")
     location_token = (path/"location-token").read_text()
     now = datetime.now(timezone.utc).replace(microsecond=0)
     def location_body(lat, seconds):

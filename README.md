@@ -9,6 +9,8 @@
 
 Seeed Studio reTerminal E1002向けのセルフホスト型ダッシュボードです。日本語で天気、室温・湿度、市場データ、サービスの更新予定を表示します。ホームの日付には西暦と和暦を表示します。日経平均、S&P 500、NASDAQ総合、SOX、VIX、USD/JPYの詳細ページには3暦月の日次終値を表示します。
 
+対応ファームウェアでは、ホームの次に気象庁の天気概況と日本周辺の実況地上天気図を表示します。概況が複数画面にわたるときも、左と中央で前後の画面を切り替えます。
+
 ## 端末操作とStudio
 
 ### E1002のボタン操作
@@ -69,7 +71,7 @@ npm run preview
 
 | データ | 保持期間 |
 | --- | --- |
-| 端末の表示フレーム | Workers KV に端末・ページごとに最新1枚を最大24時間。画面に表示したSSID、IP、支払い予定を含む場合があります |
+| 端末の表示フレーム | Workers KV に端末・ページごとに最新1枚を最大24時間。天気の続きは画面ごとに保存します。画面に表示したSSID、IP、支払い予定を含む場合があります |
 | 位置 | SQLite Durable Object に最新1件。更新または削除まで保持 |
 | 天気・更新予定 | SQLite Durable Object に取得元ごとに最新1件。天気は6時間、更新予定は24時間まで表示 |
 | 価格・3暦月の日足 | SQLite Durable Object に最新の正常値。表示用のWorkers KVは7日のTTL |
@@ -81,5 +83,7 @@ npm run preview
 ## 出典と配布
 
 日本語フォントは [Noto Sans JP](server/assets/fonts/README.md) を同梱しています。実データの天気は [Open-Meteo](https://open-meteo.com/)（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）、指数・USD/JPYの遅延値と日足は [EODHD](docs/adr/0002-eodhd-market-pages.md)、更新予定は [Cycrio](docs/cycrio.md) です。Vistinkは天気データを表示用に丸め、時刻区間と天気アイコンに変換します。公開Open-Meteo APIは非商用の条件で使い、Studioのプレビュー画像の下に出典を表示します。
+
+天気ページには気象庁の天気概況の原文を掲載し、白黒実況地上天気図を端末表示用に加工します。[気象庁の天気予報](https://www.jma.go.jp/bosai/forecast/) · [実況地上天気図](https://www.jma.go.jp/bosai/weather_map/) · [気象庁の利用規約](https://www.jma.go.jp/jma/kishou/info/coment.html)
 
 Vistinkのコードは [GNU GPLv3](LICENSE) で配布します。ファームウェアは [GxEPD2 1.6.9](https://github.com/ZinggJM/GxEPD2/releases/tag/1.6.9) を使用します。同梱のNoto Sans JPには [SIL Open Font License](server/assets/fonts/OFL.txt) が適用されます。

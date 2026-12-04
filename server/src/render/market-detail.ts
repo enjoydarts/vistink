@@ -33,6 +33,7 @@ export interface MarketDetail {
 export interface MarketDetailOptions {
   fontDataBase64?: string;
   includeFetchTimes?: boolean;
+  pageCount?: number;
 }
 
 const css = `
@@ -236,7 +237,7 @@ export function marketDetailHtml(
 <div class="quote-notes"><span>価格基準 ${referenceTime}</span>${showFetchTimes ? `<span>価格取得 ${marketTime(detail.quoteFetchedAt)}</span>` : ""}${quote ? `<span>${quote.kind === "daily" ? "日次終値" : "遅延価格"}</span><span>${marketState[quote.marketState]}</span>` : ""}${statusText[detail.quote.status] ? `<strong>${statusText[detail.quote.status]}</strong>` : ""}</div>
 <figure><figcaption><h2>3か月の終値</h2><div class="history-notes">${series ? `<span>${shortDate(series.from)} – ${shortDate(series.to)}</span>` : ""}${points.length ? `<span>最終取引日 ${shortDate(points.at(-1)![0])}</span>` : ""}${showFetchTimes && "items" in detail.history ? `<span>履歴取得 ${marketTime(detail.history.items.fetchedAt)}</span>` : ""}${historyStatus ? `<strong>履歴 ${historyStatus}</strong>` : ""}</div></figcaption>${chart(series, low, high)}</figure>
 <dl class="stats">${statistic("前日終値", marketValue(quote?.previousClose))}${statistic("3か月最高終値", marketValue(high))}${statistic("3か月最低終値", marketValue(low))}${statistic("3か月騰落率", marketValue(periodChange, true, "%"), trend(id, periodChange))}</dl>
-${deviceFooter(detail.device, timestamp, jstDate(timestamp), detail.position)}
+${deviceFooter(detail.device, timestamp, jstDate(timestamp), detail.position, options.pageCount)}
 </main></body></html>`;
   return options.fontDataBase64
     ? embedDashboardFont(html, options.fontDataBase64)

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   defaultPageOrder,
+  pageOrder,
   pageConfig,
   pageRequest,
   targetPage,
@@ -21,6 +22,54 @@ const config: PageConfig = {
 test("legacy requests default to home without applying Studio's page command", () => {
   const legacy = pageRequest(new URLSearchParams());
   assert.deepEqual(targetPage(legacy!, config), { page: "home", legacy: true });
+});
+
+test("weather is negotiated and follows home even after reordering", () => {
+  const order = [
+    "usdjpy",
+    "nikkei",
+    "sp500",
+    "home",
+    "nasdaq",
+    "sox",
+    "vix",
+  ] as const;
+  assert.deepEqual(pageOrder(order, true), [
+    "usdjpy",
+    "nikkei",
+    "sp500",
+    "home",
+    "weather",
+    "nasdaq",
+    "sox",
+    "vix",
+  ]);
+  assert.equal(pageOrder(order, false), order);
+  for (const query of [
+    "page=weather",
+    "page=weather&weather=0",
+    "page=weather&weather=1&weather=1",
+    "page=weather&weather=1&part=0",
+    "page=weather&weather=1&part=255",
+    "page=home&weather=1&part=2",
+    "page=weather&weather=1&part=2&part=last",
+    "page=home&displayed=weather",
+  ]) {
+    assert.equal(pageRequest(new URLSearchParams(query)), null, query);
+  }
+  const settings = {
+    ...config,
+    command: { ...command, page: "weather" as const },
+  };
+  const current = pageRequest(
+    new URLSearchParams("page=weather&weather=1&part=last"),
+  )!;
+  assert.equal(current.part, "last");
+  assert.equal(targetPage(current, settings).page, "weather");
+  assert.equal(
+    targetPage(pageRequest(new URLSearchParams("page=home"))!, settings).page,
+    "home",
+  );
 });
 
 test("page request permits exactly the seven page IDs and validated acknowledgement", () => {

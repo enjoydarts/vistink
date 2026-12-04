@@ -58,7 +58,7 @@ FrameDownload downloadFrame(const FrameEndpoint& endpoint, const IndoorReading* 
                             const FramePageRequest& request, const FrameDigest* lastDrawn) {
     FrameDownload result;
     String body;
-    char suffix[100];
+    char suffix[kFrameRequestSuffixSize];
     if (!frameRequestSuffix(request, suffix)) return result;
     if (!makeTelemetry(body, indoor, batteryMillivolts, batteryPercent, lastDrawn)) return result;
     DeviceHttps connection;
@@ -66,6 +66,10 @@ FrameDownload downloadFrame(const FrameEndpoint& endpoint, const IndoorReading* 
     FrameHttpReader<DeviceHttps&> reader(connection);
     const auto response = reader.readHeaders(request);
     result.page = response.page;
+    if (response.status == HttpFrameStatus::unsupportedPage) {
+        result.status = FrameDownload::Status::unsupportedPage;
+        return result;
+    }
     if (response.status == HttpFrameStatus::unchanged) {
         result.status = FrameDownload::Status::unchanged;
         return result;

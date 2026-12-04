@@ -1,5 +1,6 @@
 import { fixtureDashboard } from "../fixtures/frame.ts";
 import { fixtureMarketDetail } from "../fixtures/market-detail.ts";
+import { fixtureWeatherOutlook } from "../fixtures/weather-outlook.ts";
 import { studioAuth } from "./auth/studio.ts";
 import { readBounded } from "./body.ts";
 import { publicBrandResponse } from "./brand-assets.ts";
@@ -28,6 +29,7 @@ import {
   telemetryDisplay,
 } from "./render/telemetry-view.ts";
 import { kvFrames } from "./storage/frames.ts";
+import { emptyWeatherSource } from "./storage/weather-cache.ts";
 export { HomeObject } from "./storage/home-object.ts";
 export { MarketObject } from "./storage/market-object.ts";
 
@@ -124,8 +126,8 @@ export default {
       signal ? AbortSignal.any([deadline, signal]) : deadline;
     const fetchWithinDeadline: FetchJson = (url, init) =>
       fetch(url, { ...init, signal: withinDeadline(init?.signal) });
-    const home =
-      mode === "live" ? env.VISTINK_HOME?.getByName("home") : undefined;
+    const homeBinding = mode === "live" ? env.VISTINK_HOME : undefined;
+    const home = homeBinding?.getByName("home");
     const locationLimit = env.VISTINK_LOCATION_LIMIT;
     const openMeteoEnabled = env.VISTINK_OPEN_METEO === "noncommercial";
     const reverseGeocodingEnabled =
@@ -203,6 +205,38 @@ export default {
       allowed: async (id) =>
         (await env.VISTINK_FRAME_LIMIT.limit({ key: id })).success,
       ...kvFrames(env.VISTINK_KV),
+      buildWeatherOutlook: async (now, position, pageCount) => {
+        if (mode === "fixture")
+          return fixtureWeatherOutlook(now, position, pageCount);
+        if (!homeBinding || !home) throw new Error("Data source disabled");
+        const time = now.getTime();
+        const map = homeBinding.getByName("jma:map").weatherMap(time);
+        const overview = async () => {
+          const office = reverseGeocodingEnabled
+            ? await home.weatherOffice(time).catch(() => null)
+            : null;
+          return {
+            areaUnknown: office === null,
+            overview: office
+              ? await homeBinding
+                  .getByName("jma:office:" + office)
+                  .weatherOverview(office, time)
+                  .catch(() => emptyWeatherSource<never>(true))
+              : emptyWeatherSource<never>(),
+          };
+        };
+        const [mapResult, region] = await Promise.all([
+          map.catch(() => emptyWeatherSource<never>(true)),
+          overview(),
+        ]);
+        return {
+          ...region,
+          map: mapResult,
+          position,
+          pageCount,
+          renderedAt: now.toISOString(),
+        };
+      },
       buildMarketDetail: async (telemetry, now, page, position) => {
         const steps = readTelemetrySteps(env.VISTINK_TELEMETRY_STEPS);
         const id = marketPageId(page);

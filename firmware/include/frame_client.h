@@ -14,7 +14,7 @@ struct FrameBufferDeleter {
 };
 
 struct FrameDownload {
-    enum class Status { error, unchanged, downloaded };
+    enum class Status { error, unchanged, downloaded, unsupportedPage };
     Status status = Status::error;
     std::unique_ptr<uint8_t, FrameBufferDeleter> bytes;
     FrameDigest advertised{};

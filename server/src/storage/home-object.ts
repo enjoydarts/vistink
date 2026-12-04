@@ -1,15 +1,37 @@
 import { DurableObject } from "cloudflare:workers";
-import type { LocationUpdate } from "../location.ts";
+import { isCurrentLocation, type LocationUpdate } from "../location.ts";
 import { defaultPageConfig, type PageConfig, type PageId } from "../pages.ts";
+import { getMunicipality } from "../providers/heartrails.ts";
+import {
+  getSurfaceWeatherMap,
+  getWeatherOverview,
+  jmaOfficeForMunicipality,
+  type SurfaceWeatherMap,
+  type WeatherOverview,
+} from "../providers/jma.ts";
 import {
   emptyHome,
   finishSources,
   locationLabel,
+  presentCache,
   renewLocation,
   reserveSources,
   type Home,
   type SourceUpdates,
 } from "./home.ts";
+import {
+  refreshWeatherSource,
+  type WeatherSourceEntry,
+} from "./weather-cache.ts";
+
+const mapKey = "jma:latest-map";
+const overviewKey = "jma:overview";
+type MapEntry = WeatherSourceEntry<Omit<SurfaceWeatherMap, "pngBase64">>;
+type WeatherSelection = { revision: string; baseRevision?: string };
+
+function mapImageKey(sourceId: string) {
+  return "jma:map-image:" + sourceId;
+}
 
 export class HomeObject extends DurableObject<VistinkWorkerEnv> {
   constructor(ctx: DurableObjectState, env: VistinkWorkerEnv) {
@@ -45,6 +67,84 @@ export class HomeObject extends DurableObject<VistinkWorkerEnv> {
     return locationLabel(this.load(), now, geocode);
   }
 
+  async weatherOffice(now: number) {
+    const home = this.load();
+    const { location, sources, weatherOffice } = home;
+    if (!location || !isCurrentLocation(location, now)) return null;
+    const geocode = presentCache(sources.geocode, "geocode", now);
+    const office = jmaOfficeForMunicipality(
+      "items" in geocode ? geocode.items.label : null,
+    );
+    if (office) return office;
+
+    if (weatherOffice && now < weatherOffice.retryAt)
+      return weatherOffice.office;
+    const reservation = now + 15_000;
+    home.weatherOffice = { office: null, retryAt: reservation };
+    this.save(home);
+    const label = await getMunicipality(location).catch(() => null);
+    const current = this.load();
+    if (current.weatherOffice?.retryAt !== reservation) return null;
+    const resolved = jmaOfficeForMunicipality(label);
+    current.weatherOffice = {
+      office: resolved,
+      retryAt: now + (label ? 24 * 60 : 30) * 60_000,
+    };
+    this.save(current);
+    return resolved;
+  }
+
+  weatherOverview(areaCode: string, now: number) {
+    const kv = this.ctx.storage.kv;
+    return refreshWeatherSource(
+      {
+        read: () => kv.get<WeatherSourceEntry<WeatherOverview>>(overviewKey),
+        write: (value) => kv.put(overviewKey, value),
+      },
+      now,
+      (value) => Date.parse(value.reportedAt),
+      (previous) => getWeatherOverview(areaCode, fetch, previous ?? undefined),
+    );
+  }
+
+  weatherMap(now: number) {
+    const storage = this.ctx.storage;
+    const kv = storage.kv;
+    return refreshWeatherSource<SurfaceWeatherMap>(
+      {
+        read: () => {
+          const entry = kv.get<MapEntry>(mapKey);
+          if (!entry) return undefined;
+          const pngBase64 =
+            entry.value && kv.get<string>(mapImageKey(entry.value.sourceId));
+          return {
+            ...entry,
+            value:
+              entry.value && pngBase64 ? { ...entry.value, pngBase64 } : null,
+          };
+        },
+        write: (entry) =>
+          storage.transactionSync(() => {
+            const previous = kv.get<MapEntry>(mapKey)?.value;
+            const next = entry.value;
+            if (!next) {
+              kv.put<MapEntry>(mapKey, { ...entry, value: null });
+            } else {
+              const { pngBase64, ...metadata } = next;
+              if (previous?.sourceId !== next.sourceId)
+                kv.put(mapImageKey(next.sourceId), pngBase64);
+              kv.put<MapEntry>(mapKey, { ...entry, value: metadata });
+            }
+            if (previous && previous.sourceId !== next?.sourceId)
+              kv.delete(mapImageKey(previous.sourceId));
+          }),
+      },
+      now,
+      (value) => Date.parse(value.observedAt),
+      (previous) => getSurfaceWeatherMap(fetch, previous ?? undefined),
+    );
+  }
+
   updateLocation(update: LocationUpdate) {
     const home = this.load();
     const result = renewLocation(home, update);
@@ -72,14 +172,24 @@ export class HomeObject extends DurableObject<VistinkWorkerEnv> {
     this.ctx.storage.kv.put(generationKey(id, page), crypto.randomUUID());
   }
 
-  pageConfig(id: string): PageConfig {
+  private basePageConfig(id: string): PageConfig {
     return (
       this.ctx.storage.kv.get<PageConfig>("pages:" + id) ?? defaultPageConfig
     );
   }
 
+  pageConfig(id: string): PageConfig {
+    const base = this.basePageConfig(id);
+    const weather = this.ctx.storage.kv.get<WeatherSelection>(
+      "page-weather:" + id,
+    );
+    return weather && weather.baseRevision === base.command?.revision
+      ? { ...base, command: { page: "weather", revision: weather.revision } }
+      : base;
+  }
+
   updatePageConfig(id: string, config: PageConfig) {
-    const previous = this.pageConfig(id);
+    const previous = this.basePageConfig(id);
     if (
       previous.homeOnSchedule === config.homeOnSchedule &&
       previous.order.every((page, position) => page === config.order[position])
@@ -92,10 +202,24 @@ export class HomeObject extends DurableObject<VistinkWorkerEnv> {
   }
 
   selectPage(id: string, page: PageId) {
-    const previous = this.pageConfig(id);
-    this.ctx.storage.kv.put("pages:" + id, {
-      ...previous,
-      command: { page, revision: crypto.randomUUID() },
+    const storage = this.ctx.storage;
+    storage.transactionSync(() => {
+      const previous = this.basePageConfig(id);
+      const revision = crypto.randomUUID();
+      if (page === "weather") {
+        // A rolled-back Worker still reads the original page config and only
+        // knows the seven original IDs.
+        storage.kv.put<WeatherSelection>("page-weather:" + id, {
+          revision,
+          baseRevision: previous.command?.revision,
+        });
+        return;
+      }
+      storage.kv.delete("page-weather:" + id);
+      storage.kv.put("pages:" + id, {
+        ...previous,
+        command: { page, revision },
+      });
     });
   }
 

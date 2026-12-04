@@ -9,13 +9,17 @@
 namespace vistink {
 
 // Values are persisted. Keep existing IDs stable.
-enum class PageId : uint8_t { home, nikkei, sp500, nasdaq, sox, vix, usdjpy, none = 0xff };
-constexpr const char* kPageNames[] = {"home", "nikkei", "sp500", "nasdaq", "sox", "vix", "usdjpy"};
+enum class PageId : uint8_t { home, nikkei, sp500, nasdaq, sox, vix, usdjpy, weather, none = 0xff };
+constexpr const char* kPageNames[] = {"home", "nikkei", "sp500", "nasdaq", "sox", "vix", "usdjpy", "weather"};
 constexpr size_t kPageCount = sizeof(kPageNames) / sizeof(*kPageNames);
+constexpr size_t kLegacyPageCount = static_cast<size_t>(PageId::weather);
+constexpr uint8_t kLastWeatherPart = 255;
+constexpr uint8_t kMaxWeatherParts = kLastWeatherPart - 1;
 using PageOrder = std::array<PageId, kPageCount>;
 using SelectionId = std::array<char, 37>;
+// Learn weather availability on the first page-aware response.
 constexpr PageOrder kDefaultPageOrder = {{
-    PageId::home, PageId::nikkei, PageId::sp500, PageId::nasdaq, PageId::sox, PageId::vix, PageId::usdjpy,
+    PageId::home, PageId::nikkei, PageId::sp500, PageId::nasdaq, PageId::sox, PageId::vix, PageId::usdjpy, PageId::none,
 }};
 
 inline bool validPage(PageId id) {
@@ -35,10 +39,17 @@ inline PageId parsePageId(const char* text, size_t length) {
     return PageId::none;
 }
 
+inline size_t pageOrderSize(const PageOrder& order) {
+    return order.back() == PageId::none ? kLegacyPageCount : kPageCount;
+}
+
 inline bool validPageOrder(const PageOrder& order) {
+    const size_t count = pageOrderSize(order);
     unsigned seen = 0;
-    for (const auto id : order) {
-        if (!validPage(id)) return false;
+    for (size_t i = 0; i < count; ++i) {
+        const auto id = order[i];
+        if (static_cast<size_t>(id) >= count) return false;
+        if (id == PageId::weather && (i == 0 || order[i - 1] != PageId::home)) return false;
         const unsigned bit = 1U << static_cast<uint8_t>(id);
         if (seen & bit) return false;
         seen |= bit;
@@ -47,16 +58,20 @@ inline bool validPageOrder(const PageOrder& order) {
 }
 
 inline bool parsePageOrder(const char* text, PageOrder& order) {
-    PageOrder parsed{};
-    for (size_t i = 0; i < parsed.size(); ++i) {
+    PageOrder parsed;
+    parsed.fill(PageId::none);
+    for (auto& id : parsed) {
         const char* end = std::strchr(text, ',');
-        if ((end != nullptr) != (i + 1 < parsed.size())) return false;
-        parsed[i] = parsePageId(text, end ? end - text : std::strlen(text));
-        if (end) text = end + 1;
+        id = parsePageId(text, end ? end - text : std::strlen(text));
+        if (!validPage(id)) return false;
+        if (!end) {
+            if (!validPageOrder(parsed)) return false;
+            order = parsed;
+            return true;
+        }
+        text = end + 1;
     }
-    if (!validPageOrder(parsed)) return false;
-    order = parsed;
-    return true;
+    return false;
 }
 
 inline bool validSelection(const SelectionId& selection) {
@@ -72,21 +87,42 @@ inline bool validSelection(const SelectionId& selection) {
     return true;
 }
 
+struct PagePosition {
+    PageId id;
+    uint8_t part;
+
+    constexpr PagePosition(PageId id = PageId::none, uint8_t part = 0) : id(id), part(part) {}
+
+    constexpr bool operator==(PagePosition other) const { return id == other.id && part == other.part; }
+    constexpr bool operator!=(PagePosition other) const { return !(*this == other); }
+
+    bool valid() const { return validPage(id) && (id == PageId::weather) == (part != 0); }
+};
+
 struct FramePageRequest {
-    PageId selected = PageId::home;
-    PageId acknowledged = PageId::none;
+    PagePosition selected = PageId::home;
+    PagePosition acknowledged;
     SelectionId applied{};
     bool scheduled = false;
 };
 
-inline bool frameRequestSuffix(const FramePageRequest& request, char (&suffix)[100]) {
-    if (!validPage(request.selected) || (request.applied[0] && !validSelection(request.applied))) return false;
+constexpr size_t kFrameRequestSuffixSize = 120;
+
+inline bool frameRequestSuffix(const FramePageRequest& request, char (&suffix)[kFrameRequestSuffixSize]) {
+    if (!request.selected.valid() || (request.applied[0] && !validSelection(request.applied))) return false;
     const bool acknowledged = request.acknowledged == request.selected;
-    const int length = std::snprintf(suffix, sizeof(suffix), "frame?page=%s%s%s%s%s%s",
-        pageName(request.selected), acknowledged ? "&displayed=" : "",
-        acknowledged ? pageName(request.acknowledged) : "", request.scheduled ? "&schedule=1" : "",
+    const int length = std::snprintf(suffix, sizeof(suffix), "frame?page=%s%s%s%s%s%s&weather=1",
+        pageName(request.selected.id), acknowledged ? "&displayed=" : "",
+        acknowledged ? pageName(request.acknowledged.id) : "", request.scheduled ? "&schedule=1" : "",
         request.applied[0] ? "&applied=" : "", request.applied.data());
-    return length > 0 && static_cast<size_t>(length) < sizeof(suffix);
+    if (length <= 0 || static_cast<size_t>(length) >= sizeof(suffix)) return false;
+    if (request.selected.id != PageId::weather) return true;
+
+    const size_t remaining = sizeof(suffix) - length;
+    const int written = request.selected.part == kLastWeatherPart
+        ? std::snprintf(suffix + length, remaining, "&part=last")
+        : std::snprintf(suffix + length, remaining, "&part=%u", static_cast<unsigned>(request.selected.part));
+    return written > 0 && static_cast<size_t>(written) < remaining;
 }
 
 struct FramePageResponse {
@@ -94,24 +130,41 @@ struct FramePageResponse {
     PageOrder order{};
     SelectionId selection{};
     bool legacy = false;
+    uint8_t part = 0;
+    uint8_t partCount = 0;
+
+    PagePosition position() const { return {id, part}; }
 };
 
-struct PageState {
+struct LegacyPageState {
     uint8_t version = 1;
     PageId selected = PageId::home;
     PageId displayed = PageId::none;
+    std::array<PageId, kLegacyPageCount> order{};
+    SelectionId applied{};
+    FrameDigest digest{};
+};
+static_assert(sizeof(LegacyPageState) == 79, "NVS v1 layout must remain readable");
+
+struct PageState {
+    uint8_t version = 2;
+    PagePosition selected = PageId::home;
+    PagePosition displayed;
     PageOrder order = kDefaultPageOrder;
     SelectionId applied{};
     FrameDigest digest{};
+    uint8_t weatherPartCount = 1;
 
     bool valid() const {
-        return version == 1 && validPage(selected) &&
-               (displayed == PageId::none || validPage(displayed)) && validPageOrder(order) &&
+        return version == 2 && validPageOrder(order) && selected.valid() &&
+               std::find(order.begin(), order.end(), selected.id) != order.end() &&
+               (displayed == PageId::none || (displayed.valid() && displayed.part <= weatherPartCount)) &&
+               weatherPartCount > 0 && weatherPartCount <= kMaxWeatherParts &&
                (!applied[0] || validSelection(applied));
     }
 
-    const FrameDigest* acknowledged(PageId target) const {
-        return validPage(target) && displayed == target ? &digest : nullptr;
+    const FrameDigest* acknowledged(PagePosition target) const {
+        return target.valid() && displayed == target ? &digest : nullptr;
     }
 
     void restoreDisplay(bool pending, const FrameDigest* legacyHome) {
@@ -124,25 +177,62 @@ struct PageState {
     }
 
     void accept(const FramePageResponse& response) {
-        selected = response.id;
-        if (!response.legacy) order = response.order;
+        selected = response.position();
+        if (!response.legacy) {
+            order = response.order;
+            if (pageOrderSize(order) == kLegacyPageCount) weatherPartCount = 1;
+        }
+        if (response.id == PageId::weather) weatherPartCount = response.partCount;
         if (response.selection[0]) applied = response.selection;
     }
 };
-static_assert(sizeof(PageState) == 79, "Persistent page layout must stay compact and stable");
+static_assert(sizeof(PageState) == 83, "NVS v2 layout must stay stable");
+
+inline bool migratePageState(const LegacyPageState& legacy, PageState& state) {
+    if (legacy.version != 1 || static_cast<size_t>(legacy.selected) >= kLegacyPageCount ||
+        (legacy.displayed != PageId::none && static_cast<size_t>(legacy.displayed) >= kLegacyPageCount)) return false;
+    PageState migrated;
+    migrated.selected = legacy.selected;
+    migrated.displayed = legacy.displayed;
+    std::copy(legacy.order.begin(), legacy.order.end(), migrated.order.begin());
+    migrated.applied = legacy.applied;
+    migrated.digest = legacy.digest;
+    if (!migrated.valid()) return false;
+    state = migrated;
+    return true;
+}
 
 class PageInput {
 public:
-    bool select(ButtonAction action, PageId base, const PageOrder& order, uint32_t now) {
+    bool select(ButtonAction action, const PageState& state, uint32_t now) {
+        return select(action, state.selected, state.order, now, state.weatherPartCount);
+    }
+
+    bool select(ButtonAction action, PagePosition base, const PageOrder& order, uint32_t now, uint8_t weatherPartCount = 1) {
         const auto start = target_ == PageId::none ? base : target_;
         switch (action) {
             case ButtonAction::refresh: target_ = start; break;
             case ButtonAction::home: target_ = PageId::home; break;
             case ButtonAction::previous:
             case ButtonAction::next: {
-                const auto index = std::find(order.begin(), order.end(), start) - order.begin();
-                const size_t step = action == ButtonAction::next ? 1 : order.size() - 1;
-                target_ = order[(index + step) % order.size()];
+                const bool forward = action == ButtonAction::next;
+                if (start.id == PageId::weather) {
+                    const uint8_t part = std::min(start.part, weatherPartCount);
+                    if (forward && part < weatherPartCount) {
+                        target_ = {PageId::weather, static_cast<uint8_t>(part + 1)};
+                        break;
+                    }
+                    if (!forward && part > 1) {
+                        target_ = {PageId::weather, static_cast<uint8_t>(part - 1)};
+                        break;
+                    }
+                }
+                const size_t count = pageOrderSize(order);
+                const auto index = std::find(order.begin(), order.end(), start.id) - order.begin();
+                const size_t step = forward ? 1 : count - 1;
+                const auto next = order[(index + step) % count];
+                target_ = next;
+                if (next == PageId::weather) target_.part = forward ? 1 : kLastWeatherPart;
                 break;
             }
             default: return false;
@@ -151,12 +241,12 @@ public:
         return true;
     }
 
-    PageId target() const { return target_; }
+    PagePosition target() const { return target_; }
     bool ready(uint32_t now) const { return target_ != PageId::none && now - lastInput_ >= 500; }
     void clear() { target_ = PageId::none; }
 
 private:
-    PageId target_ = PageId::none;
+    PagePosition target_;
     uint32_t lastInput_ = 0;
 };
 

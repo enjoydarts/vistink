@@ -129,15 +129,64 @@ int main() {
     display.accept(assigned);
     assert(display.selected == PageId::home && display.applied == assigned.selection);
     assert(display.order[1] == PageId::usdjpy);
-    char suffix[100];
+    char suffix[kFrameRequestSuffixSize];
     request.applied = assigned.selection;
     request.scheduled = true;
     assert(frameRequestSuffix(request, suffix));
     assert(std::string(suffix) == "frame?page=sp500&displayed=sp500&schedule=1"
-                                 "&applied=0673e583-37d4-4723-9cde-43955c0cc4e2");
+                                 "&applied=0673e583-37d4-4723-9cde-43955c0cc4e2&weather=1");
     request.acknowledged = PageId::home;
     assert(frameRequestSuffix(request, suffix));
-    assert(std::string(suffix) == "frame?page=sp500&schedule=1&applied=0673e583-37d4-4723-9cde-43955c0cc4e2");
+    assert(std::string(suffix) == "frame?page=sp500&schedule=1&applied=0673e583-37d4-4723-9cde-43955c0cc4e2&weather=1");
+
+    const std::string weatherOrder = "X-Vistink-Page-Order: home,weather,nikkei,sp500,nasdaq,sox,vix,usdjpy\r\n";
+    const std::string weatherPage = "X-Frame-Page: weather\r\n" + weatherOrder;
+    const std::string weatherParts = "X-Vistink-Weather-Parts: 2/2\r\n";
+    FramePageRequest weatherRequest{};
+    weatherRequest.selected = {PageId::weather, 3};
+    assert(frameRequestSuffix(weatherRequest, suffix));
+    assert(std::string(suffix) == "frame?page=weather&weather=1&part=3");
+    const auto lastWeather = parsePage(ok(weatherPage + weatherParts), weatherRequest);
+    assert(lastWeather.status == HttpFrameStatus::body);
+    assert(lastWeather.page.id == PageId::weather && lastWeather.page.part == 2 && lastWeather.page.partCount == 2);
+    assert(parsePage(ok(weatherPage), weatherRequest).status == HttpFrameStatus::error);
+    assert(parsePage(ok(weatherPage + weatherParts + weatherParts), weatherRequest).status == HttpFrameStatus::error);
+    assert(parsePage(ok(weatherPage + "X-Vistink-Weather-Parts: 1/2\r\n"), weatherRequest).status == HttpFrameStatus::error);
+    assert(parsePage(ok(weatherPage + "X-Vistink-Weather-Parts: 2/255\r\n"), weatherRequest).status == HttpFrameStatus::error);
+    assert(parsePage(ok(weatherPage + "X-Vistink-Weather-Parts: 0/2\r\n"), weatherRequest).status == HttpFrameStatus::error);
+    assert(parsePage(ok(weatherPage + "X-Vistink-Weather-Parts: 3/2\r\n"), weatherRequest).status == HttpFrameStatus::error);
+    assert(parsePage(ok(homePage + weatherParts), {}).status == HttpFrameStatus::error);
+    assert(parsePage(ok("X-Frame-Page: home\r\nX-Vistink-Page-Order: weather,home,nikkei,sp500,nasdaq,sox,vix,usdjpy\r\n"), {}).status == HttpFrameStatus::error);
+    assert(parsePage("HTTP/1.1 422 Unprocessable Entity\r\n\r\n", weatherRequest).status == HttpFrameStatus::unsupportedPage);
+    assert(parsePage("HTTP/1.1 422 Unprocessable Entity\r\n\r\n", {}).status == HttpFrameStatus::error);
+    assert(parsePage(empty + weatherPage + weatherParts + "\r\n", weatherRequest).status == HttpFrameStatus::error);
+    weatherRequest.acknowledged = weatherRequest.selected;
+    assert(parsePage(empty + weatherPage + weatherParts + "\r\n", weatherRequest).status == HttpFrameStatus::unchanged);
+    weatherRequest.selected = {PageId::weather, kLastWeatherPart};
+    assert(frameRequestSuffix(weatherRequest, suffix));
+    assert(std::string(suffix) == "frame?page=weather&weather=1&part=last");
+    assert(parsePage(ok(weatherPage + weatherParts), weatherRequest).status == HttpFrameStatus::body);
+    assert(parsePage(ok(weatherPage + "X-Vistink-Weather-Parts: 1/2\r\n" + selection), {}).status == HttpFrameStatus::body);
+    assert(parsePage(ok(weatherPage + weatherParts + selection), {}).status == HttpFrameStatus::error);
+    weatherRequest.scheduled = true;
+    assert(parsePage(ok("X-Frame-Page: home\r\n" + weatherOrder), weatherRequest).status == HttpFrameStatus::body);
+    assert(parsePage(ok(homePage), weatherRequest).status == HttpFrameStatus::body);
+
+    LegacyPageState oldDisplay;
+    std::copy_n(kDefaultPageOrder.begin(), kLegacyPageCount, oldDisplay.order.begin());
+    oldDisplay.selected = market;
+    oldDisplay.displayed = market;
+    oldDisplay.digest = legacy;
+    assert(migratePageState(oldDisplay, display));
+    assert(display.valid() && *display.acknowledged(market) == legacy);
+    const PagePosition partOne{PageId::weather, 1};
+    const PagePosition partTwo{PageId::weather, 2};
+    display.accept(lastWeather.page);
+    display.displayed = partTwo;
+    assert(display.valid() && display.selected == partTwo);
+    assert(display.acknowledged(partOne) == nullptr && *display.acknowledged(partTwo) == legacy);
+    oldDisplay.order[1] = PageId::weather;
+    assert(!migratePageState(oldDisplay, display) && display.selected == partTwo);
 
     PageInput input;
     assert(input.select(ButtonAction::previous, PageId::home, kDefaultPageOrder, 100));
@@ -148,6 +197,20 @@ int main() {
     input.clear();
     assert(input.select(ButtonAction::next, PageId::usdjpy, kDefaultPageOrder, UINT32_MAX - 5));
     assert(input.target() == PageId::home && input.ready(494));
+
+    input.clear();
+    assert(input.select(ButtonAction::next, PageId::home, display.order, 100, display.weatherPartCount));
+    assert(input.target() == partOne);
+    assert(input.select(ButtonAction::next, PageId::home, display.order, 110, display.weatherPartCount));
+    assert(input.target() == partTwo);
+    assert(input.select(ButtonAction::next, PageId::home, display.order, 120, display.weatherPartCount));
+    assert(input.target() == PageId::nikkei);
+    assert(input.select(ButtonAction::previous, PageId::home, display.order, 130, display.weatherPartCount));
+    assert(input.target() == PagePosition(PageId::weather, kLastWeatherPart));
+    assert(input.select(ButtonAction::previous, PageId::home, display.order, 140, display.weatherPartCount));
+    assert(input.target() == partOne);
+    assert(input.select(ButtonAction::previous, PageId::home, display.order, 150, display.weatherPartCount));
+    assert(input.target() == PageId::home);
 
     Source cut{ok() + "partial", 0, 7, ok().size() + 3};
     FrameHttpReader<Source&> interrupted(cut);

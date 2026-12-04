@@ -280,9 +280,15 @@ void loadPageState() {
     Preferences preferences;
     if (!preferences.begin(vistink::kSettingsNamespace, true)) return;
     vistink::PageState saved{};
-    if (preferences.getBytesLength(kPageStateKey) == sizeof(saved) &&
+    const size_t size = preferences.getBytesLength(kPageStateKey);
+    if (size == sizeof(saved) &&
         preferences.getBytes(kPageStateKey, &saved, sizeof(saved)) == sizeof(saved) && saved.valid()) {
         pageState = saved;
+    } else if (size == sizeof(vistink::LegacyPageState)) {
+        vistink::LegacyPageState legacy{};
+        if (preferences.getBytes(kPageStateKey, &legacy, sizeof(legacy)) == sizeof(legacy)) {
+            vistink::migratePageState(legacy, pageState);
+        }
     }
     // A legacy image may have drawn home since the page record was saved.
     const bool pending = preferences.getBool(kFramePendingKey, true);
@@ -303,6 +309,7 @@ bool savePageState(Preferences& preferences, const vistink::PageState& state) {
 bool saveResponseMetadata(const vistink::FramePageResponse& page) {
     Preferences preferences;
     auto updated = pageState;
+    updated.displayed = page.position();
     updated.accept(page);
     return savePageState(preferences, updated);
 }
@@ -476,7 +483,8 @@ vistink::ButtonAction sampleButtons();
 
 void queueBusyPageInput(const void* context) {
     const auto& page = *static_cast<const vistink::FramePageResponse*>(context);
-    pageInput.select(sampleButtons(), page.id, page.legacy ? pageState.order : page.order, millis());
+    pageInput.select(sampleButtons(), page.position(), page.legacy ? pageState.order : page.order, millis(),
+                     page.id == vistink::PageId::weather ? page.partCount : pageState.weatherPartCount);
     delay(10);
 }
 
@@ -558,7 +566,7 @@ bool drawPanel(PanelImage image, const uint8_t* payload = nullptr,
     if (image == PanelImage::boot) return preferences.putBool(kBootBrandKey, true) == 1;
     if (!digest || !page) return true;
     auto drawn = pageState;
-    drawn.displayed = page->id;
+    drawn.displayed = page->position();
     drawn.digest = *digest;
     drawn.accept(*page);
     if (preferences.putBytes(kPageStateKey, &drawn, sizeof(drawn)) != sizeof(drawn) ||
@@ -587,13 +595,21 @@ bool checkFrame(const Measurements& sample, bool scheduled) {
     request.selected = pageState.selected;
     request.applied = pageState.applied;
     request.scheduled = scheduled;
-    const auto* acknowledged = pageState.acknowledged(request.selected);
-    if (acknowledged) request.acknowledged = pageState.displayed;
-    auto frame = vistink::downloadFrame(endpoint, sample.hasIndoor ? &sample.indoor : nullptr,
-                                        sample.millivolts, sample.battery.percent, request, acknowledged);
+    const auto download = [&]() {
+        const auto* acknowledged = pageState.acknowledged(request.selected);
+        request.acknowledged = acknowledged ? pageState.displayed : vistink::PagePosition{};
+        return vistink::downloadFrame(endpoint, sample.hasIndoor ? &sample.indoor : nullptr,
+                                     sample.millivolts, sample.battery.percent, request, acknowledged);
+    };
+    using Download = vistink::FrameDownload::Status;
+    auto frame = download();
+    if (frame.status == Download::unsupportedPage) {
+        // A rollback can restore a server that does not accept the weather page.
+        request.selected = vistink::PageId::home;
+        frame = download();
+    }
     WiFi.disconnect(true);
 
-    using Download = vistink::FrameDownload::Status;
     if (frame.status == Download::unchanged) {
         if (!saveResponseMetadata(frame.page)) return false;
         Serial1.println("Frame unchanged (204)");
@@ -604,7 +620,7 @@ bool checkFrame(const Measurements& sample, bool scheduled) {
         return false;
     }
     const auto result = vistink::applyFrame(
-        frame.bytes.get(), vistink::kFrameLength, frame.advertised, pageState.acknowledged(frame.page.id),
+        frame.bytes.get(), vistink::kFrameLength, frame.advertised, pageState.acknowledged(frame.page.position()),
         vistink::hashFrame, [&frame](const uint8_t* payload, const vistink::FrameDigest& digest) {
             return drawPanel(PanelImage::dashboard, payload, &digest, nullptr, &frame.page);
         });
@@ -939,7 +955,7 @@ void setup() {
             return;
         }
         if (action == Action::wifiSetup) configureDevice();
-        if (pageInput.select(action, pageState.selected, pageState.order, millis()) || pageInputPending()) return;
+        if (pageInput.select(action, pageState, millis()) || pageInputPending()) return;
         if (wakeKeys) {
             // A button wake without a refresh request leaves the previous timer in effect.
             const int64_t remaining = vistink::remainingTimerSleep(wallClockUs(), wakeState.timerDeadlineUs);
@@ -952,7 +968,7 @@ void setup() {
         }
     }
     if (wakeState.resumePageCheck) {
-        pageInput.select(Action::refresh, pageState.selected, pageState.order, millis());
+        pageInput.select(Action::refresh, pageState, millis());
         return;
     }
     if (!quietRemaining()) tryRefresh(sample, scheduled);
@@ -969,7 +985,7 @@ void loop() {
         case Action::previous:
         case Action::next:
         case Action::home:
-            pageInput.select(action, pageState.selected, pageState.order, millis());
+            pageInput.select(action, pageState, millis());
             break;
         case Action::maintenance:
             if (!latestBattery.critical && !inMaintenance()) startMaintenance();
@@ -981,7 +997,7 @@ void loop() {
     if (Serial1.available()) {
         const int command = Serial1.read();
         if (command == 'p' && (!operating || !measure().battery.critical)) showPattern();
-        if (command == 'f') pageInput.select(Action::refresh, pageState.selected, pageState.order, millis());
+        if (command == 'f') pageInput.select(Action::refresh, pageState, millis());
         if (command == 'u') tryOta();
         if (command == 'c' && (!operating || inMaintenance()) && vistink::provisionDeviceOverUsb()) {
             loadRuntimeSettings();

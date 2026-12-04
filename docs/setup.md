@@ -40,6 +40,14 @@ OTAは初期状態で配布を停止しています。開発用LAN配布を有�
 
 `server/.dev.vars` に `VISTINK_DATA_MODE=live` を設定します。公開Open-Meteo APIを非商用の条件で使う場合は `VISTINK_OPEN_METEO=noncommercial` を設定します。位置が登録済みの場合に限り、3桁までに丸めた座標を天気APIへ送ります。商用利用は公開無料APIの対象外です。[Open-Meteo利用条件とプラン](https://open-meteo.com/en/pricing)
 
+天気ページは対応ファームウェアでホームの直後に表示されます。日本周辺の実況地上天気図は `live` モードで取得します。天気概況を表示するには、現在地を登録して `VISTINK_REVERSE_GEOCODER=heartrails` を設定します。サーバーは逆ジオコーディングの市区町村を気象庁の予報区域に照合し、区域コードで概況を取得します。区域を確定できない場合も天気図は表示します。どちらもAPIキーは不要です。[気象庁の予報区域一覧](https://www.jma.go.jp/bosai/common/const/area.json) · [実況地上天気図](https://www.jma.go.jp/bosai/weather_map/)
+
+概況は予報区域別、天気図は全端末で共有し、既存のSQLite Durable Objectに保存します。ページを取得したときに60分間隔で更新し、失敗時は間隔を延ばします。前回成功したデータを表示しながら取得失敗を知らせ、発表や観測から12時間経過したデータには古い情報と表示します。気象庁サイトが使う配信形式は予告なく変更されることがあります。
+
+予報区域の対応表を更新する場合は、気象庁の区域一覧を取得し、リポジトリルートから `node server/scripts/generate-jma-areas.ts <取得したarea.jsonのパス>` を実行します。生成された `server/src/providers/jma-areas.ts` の差分とテスト結果を確認してください。
+
+取得方法やページ切替の設計は [ADR 0003](adr/0003-jma-weather-page.md) を参照してください。
+
 位置更新を有効にするには、端末・レンダラー用と別の32バイトBase64URLトークンを発行し、そのSHA-256を `VISTINK_LOCATION_TOKEN_SHA256` に入れます。元のトークンはiPhoneに保存します。[設定手順](shortcuts.md)
 
 地点名を自動表示するには `VISTINK_REVERSE_GEOCODER=heartrails` を設定します。Vistinkは新しい位置情報に地点名の指定がないとき、保存済みの小数第3位までの座標を HeartRails Geo API に送信します。候補のうち近いものから都道府県名と市区町村名を取得し、結果を最新の座標にひも付けて24時間キャッシュします。指定された地点名を優先し、候補がない場合は「滞在先」を表示します。[HeartRails Geo APIの仕様](https://geoapi.heartrails.com/api.html)
@@ -74,7 +82,7 @@ Cycrioの接続は任意です。[Cycrio設定](cycrio.md) を参照してくだ
 4. `wrangler deploy --config <配置用設定> --minify --strict --dry-run` でバインディングを確認し、配置時は `--dry-run` を外します。未登録のSecretはCloudflareの管理画面か `--secrets-file <秘密設定ファイル>` で設定します。配置後は、対象のWorkerに設定したカスタムドメインとCronが登録されていることを確認します。[Wrangler deploy](https://developers.cloudflare.com/workers/wrangler/commands/workers/#deploy) · [Workers Secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
 5. HTTPSの `/healthz`、端末Bearerの401・403、変更フレームの200とSHA-256、同じページと画像での204を確認します。Studioを使う構成ではAccessで未認証アクセスを拒否することを確認します。OTAを配信する構成ではマニフェストの署名と配信イメージのSHA-256を照合します。市場データを有効にした構成では最初の毎時価格取得と08:00 JSTの日次履歴を確認します。
 
-フレームキャッシュは端末・ページごとに最新1枚を最大24時間保持します。ロゴのキャッシュキーは48時間で失効します。SQLiteは最新の位置と取得元ごとの最新値を保持し、取得に失敗した場合に表示できる時間は取得元ごとに制限します。
+フレームキャッシュは端末・ページごとに最新1枚を最大24時間保持します。天気の続きは画面ごとにキャッシュします。ロゴのキャッシュキーは48時間で失効します。SQLiteは最新の位置と取得元ごとの最新値を保持します。
 
 フレームキャッシュはヘッダー、色ID、SHA-256を検証してから使います。破損したキャッシュは再生成します。同じ表示内容で元の描画時刻を取得できる場合はその時刻を使い、再生成した画像が端末の成功済み画像と一致すれば204を返します。
 

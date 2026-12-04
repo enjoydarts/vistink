@@ -63,6 +63,7 @@ test("location updates are idempotent; stale or conflicting events and old weath
   assert.equal(renewLocation(state, location), "unchanged");
   const codes = reserveSources(state, now, onlyWeather);
   assert.ok(codes.tickets.weather);
+  state.weatherOffice = { office: "120000", retryAt: now + 3_600_000 };
   const moved = {
     ...location,
     latitude: 36,
@@ -70,6 +71,7 @@ test("location updates are idempotent; stale or conflicting events and old weath
     observedAt: now + 1000,
   };
   assert.equal(renewLocation(state, moved), "updated");
+  assert.equal(state.weatherOffice, undefined);
   assert.equal(renewLocation(state, location), "conflict");
   assert.equal(renewLocation(state, { ...moved, label: "違う" }), "conflict");
   finishSources(state, now, {

@@ -13,9 +13,16 @@ import {
   marketDetailHtml,
   type MarketDetail,
 } from "../render/market-detail.ts";
+import {
+  weatherOutlookHtml,
+  weatherOutlookParts,
+  type WeatherOutlook,
+} from "../render/weather-outlook.ts";
 import type { Dashboard } from "../render/model.ts";
 import {
   defaultPageConfig,
+  maxWeatherParts,
+  pageOrder,
   pageRequest,
   targetPage,
   type MarketPageId,
@@ -48,9 +55,19 @@ export interface FrameServices {
     page: MarketPageId,
     position: number,
   ): Promise<MarketDetail>;
+  buildWeatherOutlook?(
+    now: Date,
+    position: number,
+    pageCount: number,
+  ): Promise<WeatherOutlook>;
   allowed(id: string): Promise<boolean>;
-  read(id: string, page?: PageId): Promise<StoredFrame | null>;
-  write(id: string, stored: StoredFrame, page?: PageId): Promise<void>;
+  read(id: string, page?: PageId, part?: number): Promise<StoredFrame | null>;
+  write(
+    id: string,
+    stored: StoredFrame,
+    page?: PageId,
+    part?: number,
+  ): Promise<void>;
   render(html: string): Promise<Uint8Array>;
   studio?: StudioServices;
   frameRefreshGeneration?(id: string, page: PageId): Promise<string | null>;
@@ -76,6 +93,58 @@ function recoverRenderTime(value: unknown, now: Date, day: string) {
   )
     return undefined;
   return previous.toISOString();
+}
+
+async function frameLayout(
+  service: FrameServices,
+  telemetry: Telemetry,
+  now: Date,
+  order: readonly PageId[],
+  page: PageId,
+  requestedPart: number | "last",
+) {
+  if (page === "weather") {
+    const model = await service.buildWeatherOutlook?.(
+      now,
+      order.indexOf(page) + 1,
+      order.length,
+    );
+    if (!model) return null;
+    const parts = weatherOutlookParts(model);
+    if (!parts.length || parts.length > maxWeatherParts) return null;
+    const part =
+      requestedPart === "last"
+        ? parts.length
+        : Math.min(requestedPart, parts.length);
+    return {
+      part,
+      parts: parts.length,
+      renderedAt: model.renderedAt,
+      html: () => weatherOutlookHtml(model, parts, part),
+    };
+  }
+  if (page === "home") {
+    const model = await service.buildDashboard(telemetry, now);
+    return {
+      renderedAt: model.renderedAt,
+      html: (renderedAt: string) => dashboardHtml({ ...model, renderedAt }),
+    };
+  }
+  const model = await service.buildMarketDetail?.(
+    telemetry,
+    now,
+    page,
+    order.indexOf(page) + 1,
+  );
+  if (!model) return null;
+  return {
+    renderedAt: model.renderedAt,
+    html: (renderedAt: string, semantic: boolean) =>
+      marketDetailHtml(
+        { ...model, renderedAt },
+        { includeFetchTimes: !semantic, pageCount: order.length },
+      ),
+  };
 }
 
 frameApp.use("*", async (context, next) => {
@@ -185,26 +254,24 @@ frameApp.post("/v1/devices/:id/frame", async (context) => {
     const config =
       (!requested.legacy && (await service.pageConfig?.(id))) ||
       defaultPageConfig;
-    const { page, revision } = targetPage(requested, config);
-    const [model, generation] = await Promise.all([
-      page === "home"
-        ? service.buildDashboard(telemetry, now)
-        : service.buildMarketDetail?.(
-            telemetry,
-            now,
-            page,
-            config.order.indexOf(page) + 1,
-          ),
+    const weather = requested.weather && !!service.buildWeatherOutlook;
+    if (!weather && requested.page === "weather")
+      return context.json({ error: "invalid_page" }, 422);
+    const order = pageOrder(config.order, weather);
+    const { page, revision } = targetPage({ ...requested, weather }, config);
+    const [layout, generation] = await Promise.all([
+      frameLayout(
+        service,
+        telemetry,
+        now,
+        order,
+        page,
+        revision ? 1 : requested.part,
+      ),
       service.frameRefreshGeneration?.(id, page),
     ]);
-    if (!model) return context.json({ error: "unavailable" }, 503);
-    const makeHtml = (renderedAt: string, semantic: boolean) =>
-      "weather" in model
-        ? dashboardHtml({ ...model, renderedAt })
-        : marketDetailHtml(
-            { ...model, renderedAt },
-            { includeFetchTimes: !semantic },
-          );
+    if (!layout) return context.json({ error: "unavailable" }, 503);
+    const { html: makeHtml, part, parts } = layout;
     const day = jstDate(now);
     const canonicalTime = new Date(day + "T00:00:00+09:00").toISOString();
     // Includes displayed content and the layout. The local raster pipeline
@@ -214,7 +281,7 @@ frameApp.post("/v1/devices/:id/frame", async (context) => {
         (generation ? generation + "\n" : "") +
         makeHtml(canonicalTime, true),
     );
-    let frame = await service.read(id, page);
+    let frame = await service.read(id, page, part);
     if (
       !frame ||
       frame.semanticSha256 !== semanticSha256 ||
@@ -226,7 +293,7 @@ frameApp.post("/v1/devices/:id/frame", async (context) => {
         frame?.semanticSha256 === semanticSha256
           ? recoverRenderTime(frame.renderedAt, now, day)
           : undefined;
-      const renderedAt = previousTime ?? model.renderedAt;
+      const renderedAt = previousTime ?? layout.renderedAt;
       const bytes = encodeFrame(
         await service.render(makeHtml(renderedAt, false)),
       ).buffer;
@@ -236,13 +303,15 @@ frameApp.post("/v1/devices/:id/frame", async (context) => {
         frameSha256: await sha256(bytes),
         renderedAt,
       };
-      await service.write(id, frame, page);
+      await service.write(id, frame, page, part);
     }
     const headers = new Headers();
     if (!requested.legacy) {
       headers.set("X-Frame-Page", page);
-      headers.set("X-Vistink-Page-Order", config.order.join(","));
+      headers.set("X-Vistink-Page-Order", order.join(","));
       if (revision) headers.set("X-Vistink-Page-Selection", revision);
+      if (part !== undefined)
+        headers.set("X-Vistink-Weather-Parts", `${part}/${parts}`);
     }
     if (
       requested.displayed === page &&

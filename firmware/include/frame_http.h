@@ -52,7 +52,7 @@ inline bool parseHttpsOrigin(const char* url, HttpsOrigin& origin) {
     return true;
 }
 
-enum class HttpFrameStatus { error, unchanged, body };
+enum class HttpFrameStatus { error, unchanged, body, unsupportedPage };
 
 struct HttpFrameResponse {
     HttpFrameStatus status = HttpFrameStatus::error;
@@ -69,18 +69,28 @@ public:
     HttpFrameResponse readHeaders(const FramePageRequest& request) {
         const auto response = readResponse(kFrameLength);
         HttpFrameResponse interpreted{};
+        if (response.code == 422 && request.selected.id == PageId::weather) {
+            interpreted.status = HttpFrameStatus::unsupportedPage;
+            return interpreted;
+        }
         auto page = response.page;
+        if ((page.id == PageId::weather) != (page.partCount != 0)) return {};
         if (page.id == PageId::none) {
             if (request.selected != PageId::home || response.hasOrder || page.selection[0]) return {};
             page.id = PageId::home;
             page.legacy = true;
         } else if (!response.hasOrder ||
-                   (page.id != request.selected && !page.selection[0] &&
+                   (page.id != request.selected.id && !page.selection[0] &&
                     !(request.scheduled && page.id == PageId::home)) ||
                    (page.selection[0] && page.selection == request.applied)) {
             return {};
         }
-        if (response.code == 204 && request.acknowledged == page.id && response.length == 0) {
+        if (page.id == PageId::weather) {
+            const uint8_t expected = page.selection[0] ? 1 : std::min(request.selected.part, page.partCount);
+            if (pageOrderSize(page.order) != kPageCount || page.part != expected) return {};
+        }
+        if (response.code == 204 && request.acknowledged == request.selected &&
+            request.acknowledged.id == page.id && response.length == 0) {
             interpreted.status = HttpFrameStatus::unchanged;
         }
         if (response.code == 200 && response.length == kFrameLength && response.format && response.digest &&
@@ -132,12 +142,16 @@ private:
         Response response{};
         if (std::strncmp(line + 9, "200", 3) == 0) response.code = 200;
         else if (std::strncmp(line + 9, "204", 3) == 0) response.code = 204;
-        else return {};
+        else if (std::strncmp(line + 9, "422", 3) == 0) {
+            response.code = 422;
+            return response;
+        } else return {};
 
-        enum Fields : uint8_t {
-            length = 1, media = 2, format = 4, hash = 8, coding = 16, page = 32, order = 64, selection = 128,
+        enum Fields : uint16_t {
+            length = 1, media = 2, format = 4, hash = 8, coding = 16, page = 32, order = 64,
+            selection = 128, weatherParts = 256,
         };
-        uint8_t seen = 0;
+        uint16_t seen = 0;
         while (readLine(line)) {
             if (!*line) return response;
 
@@ -154,7 +168,7 @@ private:
             char* tail = end + std::strlen(end);
             while (tail > end && (tail[-1] == ' ' || tail[-1] == '\t')) *--tail = '\0';
 
-            uint8_t field = 0;
+            uint16_t field = 0;
             bool valid = true;
             if (std::strcmp(line, "content-length") == 0) {
                 field = length;
@@ -186,6 +200,17 @@ private:
                     std::strcpy(response.page.selection.data(), end);
                     valid = validSelection(response.page.selection);
                 }
+            } else if (std::strcmp(line, "x-vistink-weather-parts") == 0) {
+                field = weatherParts;
+                char* slash = std::strchr(end, '/');
+                if (!slash) return {};
+                *slash = '\0';
+                size_t part = 0;
+                size_t total = 0;
+                valid = httpUnsigned(end, kMaxWeatherParts, part) &&
+                        httpUnsigned(slash + 1, kMaxWeatherParts, total) && part > 0 && part <= total;
+                response.page.part = static_cast<uint8_t>(part);
+                response.page.partCount = static_cast<uint8_t>(total);
             } else if (std::strcmp(line, "transfer-encoding") == 0) {
                 return {};
             }
