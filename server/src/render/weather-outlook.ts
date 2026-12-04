@@ -17,23 +17,28 @@ const css = `
 * { box-sizing: border-box; }
 body, h1, h2, p, figure { margin: 0; }
 body { background: #fff; color: #000; }
-main { width: 800px; height: 480px; padding-inline: 16px; display: grid; grid-template-rows: 48px 392px 40px; font-variant-numeric: tabular-nums; }
-header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; border-bottom: 2px solid; }
-h1 { font-size: 25px; letter-spacing: .02em; white-space: nowrap; }
-.region { min-width: 0; font-size: 20px; font-weight: 700; text-align: right; line-height: 1.1; overflow-wrap: anywhere; }
-time { font-size: 15px; white-space: nowrap; }
-.panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); }
-.overview, .map { display: grid; grid-template-rows: 30px minmax(0, 1fr) 25px; padding-block: 10px 6px; }
-.overview { padding-right: 14px; border-right: 1px solid; }
-.map { padding-left: 14px; }
-h2 { font-size: 19px; line-height: 26px; }
-.overview-body { font-size: 21px; line-height: 29px; white-space: pre-wrap; line-break: anywhere; tab-size: 1; }
-.detail { font-size: 15px; align-self: end; text-align: right; }
-.map img { width: 100%; height: 100%; object-fit: contain; filter: grayscale(1) brightness(.76) contrast(2); }
-.placeholder { display: grid; place-items: center; font-size: 20px; border-block: 1px dashed; }
-footer { border-top: 2px solid; display: grid; grid-template-columns: max-content minmax(46px, 1fr) max-content; gap: 12px; align-items: center; font-size: 13px; }
+main { --blue: #0000c0; --yellow: #ff0; width: 800px; height: 480px; padding-inline: 16px; display: grid; grid-template-rows: 45px 407px 28px; font-variant-numeric: tabular-nums; }
+header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 16px; border-bottom: 2px solid; }
+h1 { font-size: 27px; white-space: nowrap; }
+.region { min-width: 0; font-size: 19px; text-align: right; line-height: 1.1; overflow-wrap: anywhere; }
+time, .time-missing { font-size: 15px; white-space: nowrap; }
+.published { color: var(--blue); font-weight: 700; }
+.panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); gap: 12px; padding-block: 11px 8px; }
+.overview, .map { display: grid; grid-template-rows: 32px minmax(0, 1fr) 26px; border: 2px solid; border-radius: 5px; overflow: hidden; }
+.overview { border-color: var(--yellow); }
+.map { border-color: var(--blue); }
+h2 { font-size: 19px; line-height: 32px; padding-inline: 10px; }
+.overview h2 { background: var(--yellow); }
+.map h2 { background: var(--blue); color: #fff; }
+.overview-body { padding: 7px 12px 0; font-size: 21px; line-height: 29px; white-space: pre-wrap; line-break: strict; overflow-wrap: anywhere; tab-size: 1; }
+.detail { padding-inline: 10px; font-size: 15px; line-height: 24px; text-align: right; }
+.part-number { padding: 0 6px; border-radius: 3px; background: var(--yellow); font-weight: 700; }
+.map .detail { color: var(--blue); font-weight: 700; }
+.map img { width: 100%; height: 100%; padding: 4px 8px 0; object-fit: contain; filter: grayscale(1) brightness(.76) contrast(2); }
+.placeholder { display: grid; place-items: center; font-size: 20px; }
+footer { margin-inline: -16px; padding-inline: 16px; background: #000; color: #fff; display: grid; grid-template-columns: 1fr 60px 1fr; align-items: center; font-size: 12px; white-space: nowrap; }
 .page-position { justify-self: center; font-size: 14px; }
-.status { text-align: right; }
+.status { color: var(--yellow); text-align: right; }
 `;
 
 const jst = new Intl.DateTimeFormat("ja-JP", {
@@ -48,14 +53,14 @@ const sentences = new Intl.Segmenter("ja", { granularity: "sentence" });
 const graphemes = new Intl.Segmenter("ja", { granularity: "grapheme" });
 
 function pageEnd(text: string) {
-  // The left column fits 11 rows of 29px. Allow at most 16 em per
-  // estimated row, leaving room for font fallback and edge punctuation.
+  // The left column fits 11 rows of 29px. Leave room for font fallback
+  // and for Japanese line breaking to keep punctuation off the next line.
   let line = 1;
   let width = 0;
   for (const { segment, index } of graphemes.segment(text)) {
     const newline = /^[\r\n]/.test(segment);
     const columns = /\p{Extended_Pictographic}/u.test(segment) ? 2 : 1;
-    if (newline || width + columns > 16) {
+    if (newline || width + columns > 15) {
       if (line === 11) return index;
       line++;
       width = 0;
@@ -114,7 +119,7 @@ export function weatherOutlookParts(model: WeatherOutlook): readonly string[] {
 }
 
 function sourceTime(label: string, value: string | undefined) {
-  if (!value) return `<span>${label} —</span>`;
+  if (!value) return `<span class="time-missing">${label} —</span>`;
   return `<time datetime="${escape(value)}">${label} ${jst.format(new Date(value))} JST</time>`;
 }
 
@@ -162,10 +167,10 @@ export function weatherOutlookHtml(
   const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=800, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:">
 <title>Vistink 天気概況</title><style>${css}</style></head><body><main>
-<header><h1>WEATHER OUTLOOK</h1><span class="region">${escape(area)}</span>${sourceTime("発表", overview?.reportedAt)}</header>
+<header><h1>WEATHER OUTLOOK</h1><span class="region">${escape(area)}</span><span class="published">${sourceTime("発表", overview?.reportedAt)}</span></header>
 <div class="panels"><section class="overview"><h2>天気概況</h2>
 ${body?.trim() ? `<p class="overview-body">${escape(body)}</p>` : `<p class="placeholder">${emptyBody}</p>`}
-<p class="detail">${parts.length > 1 ? `${part} / ${parts.length}` : ""}</p></section>
+<p class="detail">${parts.length > 1 ? `<span class="part-number">${part} / ${parts.length}</span>` : ""}</p></section>
 <figure class="map"><h2>日本周辺・実況地上天気図</h2>${map}
 <figcaption class="detail">${sourceTime("観測", surface?.observedAt)}</figcaption></figure></div>
 <footer><span>${attribution}</span><span class="page-position">${model.position} / ${model.pageCount}</span><span class="status">${status}</span></footer>

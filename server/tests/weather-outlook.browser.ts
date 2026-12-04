@@ -15,7 +15,7 @@ const font = await readFile(
 );
 const timestamp = new Date("2026-12-04T02:00:00Z");
 
-test("weather outlook rasterizes at 800×480 and keeps the chart black and white", async () => {
+test("weather outlook uses the dashboard card colors and keeps its chart black and white", async () => {
   const browser = await openChromium();
   try {
     const model = fixtureWeatherOutlook(timestamp);
@@ -25,10 +25,17 @@ test("weather outlook rasterizes at 800×480 and keeps the chart black and white
     ).render(html);
     assert.equal(sixColorPng.readUInt32BE(16), 800);
     assert.equal(sixColorPng.readUInt32BE(20), 480);
-    assert.ok(colorIds.every((id) => id === 0 || id === 1));
+    const at = (x: number, y: number) => colorIds[y * 800 + x];
+    assert.equal(at(22, 63), 3, "yellow overview heading");
+    assert.equal(at(775, 63), 4, "blue chart heading");
+    assert.equal(at(400, 474), 1, "black dashboard footer");
+    assert.equal(at(400, 65), 0, "white space between cards");
     let mapInk = 0;
     for (let y = 90; y < 407; y++) {
-      for (let x = 414; x < 784; x++) mapInk += colorIds[y * 800 + x];
+      for (let x = 418; x < 774; x++) {
+        assert.ok(at(x, y) <= 1, "map raster uses only black and white");
+        mapInk += at(x, y);
+      }
     }
     assert.ok(mapInk > 3500 && mapInk < 20000, `unexpected map ink: ${mapInk}`);
   } finally {
@@ -98,10 +105,10 @@ test("long and failed weather data stay within 800×480 without hiding the parag
           true,
         );
         assert.deepEqual(await page.locator("footer").boundingBox(), {
-          x: 16,
-          y: 440,
-          width: 768,
-          height: 40,
+          x: 0,
+          y: 452,
+          width: 800,
+          height: 28,
         });
         const image = (await page.locator(".map img").boundingBox())!;
         const observation = (await page
@@ -112,7 +119,7 @@ test("long and failed weather data stay within 800×480 without hiding the parag
           "image overlaps observation time",
         );
         assert.ok(
-          observation.y + observation.height <= 440,
+          observation.y + observation.height <= 452,
           "observation time extends into the footer",
         );
         assert.equal(
