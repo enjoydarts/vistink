@@ -4,6 +4,7 @@ import { fixtureWeatherOutlook } from "../fixtures/weather-outlook.ts";
 import { studioAuth } from "./auth/studio.ts";
 import { readBounded } from "./body.ts";
 import { publicBrandResponse } from "./brand-assets.ts";
+import { hashPattern } from "./frame.ts";
 import { liveDashboard } from "./live-dashboard.ts";
 import {
   marketCredentialIdentity,
@@ -35,6 +36,7 @@ export { MarketObject } from "./storage/market-object.ts";
 
 type WorkerEnv = VistinkWorkerEnv & {
   VISTINK_FIRMWARE?: FirmwareAssets;
+  VISTINK_LOCATION_READ_TOKEN_SHA256?: string;
   EODHD_API_TOKEN?: string;
 };
 
@@ -129,6 +131,7 @@ export default {
     const homeBinding = mode === "live" ? env.VISTINK_HOME : undefined;
     const home = homeBinding?.getByName("home");
     const locationLimit = env.VISTINK_LOCATION_LIMIT;
+    const locationReadTokenHash = env.VISTINK_LOCATION_READ_TOKEN_SHA256;
     const openMeteoEnabled = env.VISTINK_OPEN_METEO === "noncommercial";
     const reverseGeocodingEnabled =
       env.VISTINK_REVERSE_GEOCODER === "heartrails";
@@ -338,6 +341,18 @@ export default {
               allowed: async () =>
                 (await locationLimit.limit({ key: "home" })).success,
               write: (update) => home.updateLocation(update),
+            }
+          : undefined,
+      locationRead:
+        home &&
+        locationLimit &&
+        locationReadTokenHash &&
+        hashPattern.test(locationReadTokenHash)
+          ? {
+              tokenHash: locationReadTokenHash,
+              allowed: async () =>
+                (await locationLimit.limit({ key: "home-read" })).success,
+              read: () => home.savedLocation(),
             }
           : undefined,
       render: (html) =>

@@ -31,6 +31,7 @@ import {
 } from "../pages.ts";
 import {
   readLocation,
+  type Location,
   type LocationResult,
   type LocationUpdate,
 } from "../location.ts";
@@ -78,6 +79,11 @@ export interface FrameServices {
     tokenHash: string;
     allowed(): Promise<boolean>;
     write(update: LocationUpdate): Promise<LocationResult>;
+  };
+  locationRead?: {
+    tokenHash: string;
+    allowed(): Promise<boolean>;
+    read(): Promise<Location | null>;
   };
 }
 
@@ -209,6 +215,40 @@ frameApp.get("/v1/devices/:id/firmware/image/:version", (context) =>
     context.req.param("version"),
   ),
 );
+
+frameApp.get("/v1/location", async (context) => {
+  if (!context.req.url.startsWith("https://"))
+    return context.json({ error: "https_required" }, 403);
+  const service = context.env.locationRead;
+  if (!service) return context.notFound();
+  try {
+    if (
+      service.tokenHash === context.env.location?.tokenHash ||
+      !(await authorizeLocation(
+        context.req.header("authorization") ?? null,
+        service.tokenHash,
+        context.env.deviceTokens,
+      ))
+    ) {
+      context.header("WWW-Authenticate", "Bearer");
+      return context.json({ error: "authentication_required" }, 401);
+    }
+    if (!(await service.allowed())) {
+      context.header("Retry-After", "60");
+      return context.json({ error: "rate_limited" }, 429);
+    }
+    const location = await service.read();
+    if (!location) return context.notFound();
+    return context.json({
+      latitude: location.latitude,
+      longitude: location.longitude,
+      label: location.label,
+      observedAt: new Date(location.observedAt).toISOString(),
+    });
+  } catch {
+    return context.json({ error: "unavailable" }, 503);
+  }
+});
 
 frameApp.post("/v1/location", async (context) => {
   if (!context.req.url.startsWith("https://"))

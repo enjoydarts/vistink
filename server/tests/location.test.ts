@@ -143,3 +143,87 @@ test("the live location route accepts only its dedicated token and never echoes 
   assert.match(result.headers.get("cache-control") ?? "", /no-store/);
   assert.equal(writes, 1);
 });
+
+test("the saved location read requires an independent token and returns only the persisted observation", async () => {
+  const deviceToken = "a".repeat(43);
+  const writerToken = "b".repeat(43);
+  const readerToken = "c".repeat(43);
+  const deviceHash = await sha256(deviceToken);
+  const writerHash = await sha256(writerToken);
+  const readerHash = await sha256(readerToken);
+  let stored = { ...location, label: null as string | null };
+  let reads = 0;
+  let allowed = true;
+  const services: FrameServices = {
+    deviceTokens: JSON.stringify({ device: deviceHash }),
+    now: () => new Date(now),
+    buildDashboard: async (data, date) => fixtureDashboard(data, date),
+    allowed: async () => true,
+    render: async () => new Uint8Array(),
+    read: async () => null,
+    write: async () => {},
+    location: {
+      tokenHash: writerHash,
+      allowed: async () => true,
+      write: async () => {
+        throw new Error("unexpected location write");
+      },
+    },
+  };
+  const readService = {
+    tokenHash: readerHash,
+    allowed: async () => allowed,
+    read: async () => {
+      reads++;
+      return stored;
+    },
+  };
+  const call = (token?: string, origin = "https://local") =>
+    frameApp.request(
+      origin + "/v1/location",
+      { headers: token ? { authorization: "Bearer " + token } : undefined },
+      services,
+    );
+
+  assert.equal((await call(readerToken)).status, 404);
+  services.locationRead = readService;
+  assert.equal((await call(readerToken, "http://local")).status, 403);
+  for (const token of [undefined, writerToken, deviceToken, "d".repeat(43)])
+    assert.equal((await call(token)).status, 401);
+  services.locationRead.tokenHash = writerHash;
+  assert.equal((await call(writerToken)).status, 401);
+  services.locationRead.tokenHash = deviceHash;
+  assert.equal((await call(deviceToken)).status, 401);
+  services.locationRead.tokenHash = readerHash;
+  allowed = false;
+  assert.equal((await call(readerToken)).status, 429);
+  allowed = true;
+  assert.equal(reads, 0);
+
+  const response = await call(readerToken);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("cache-control") ?? "", /no-store/);
+  assert.deepEqual(await response.json(), {
+    latitude: stored.latitude,
+    longitude: stored.longitude,
+    label: null,
+    observedAt: new Date(stored.observedAt).toISOString(),
+  });
+
+  stored = {
+    latitude: 1,
+    longitude: -2,
+    label: "synthetic",
+    observedAt: now + 60_000,
+  };
+  assert.deepEqual(await (await call(readerToken)).json(), {
+    ...stored,
+    observedAt: new Date(stored.observedAt).toISOString(),
+  });
+  assert.equal(reads, 2);
+
+  services.locationRead.read = async () => null;
+  const missing = await call(readerToken);
+  assert.equal(missing.status, 404);
+  assert.match(missing.headers.get("cache-control") ?? "", /no-store/);
+});
