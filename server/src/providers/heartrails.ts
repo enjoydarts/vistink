@@ -91,7 +91,10 @@ export async function getMunicipalityDetails(
       bestDistance = distance;
       best = {
         label: prefecture + " " + city,
-        romanLabel: romanMunicipality(city, candidate["city-kana"]),
+        romanLabel: romanMunicipality(
+          city,
+          candidate.city_kana ?? candidate["city-kana"],
+        ),
       };
     }
   }

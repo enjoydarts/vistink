@@ -32,7 +32,9 @@ export interface Home {
   location: Location | null;
   weatherOffice?: { office: string | null; retryAt: number };
   cycrioIdentity: string | null;
-  sources: { [Key in Source]: Cached<Sources[Key]> };
+  sources: { [Key in Source]: Cached<Sources[Key]> } & {
+    geocode: { romanization?: "reserved" | "current" };
+  };
 }
 
 const keys = ["weather", "cycrio", "geocode"] as const;
@@ -141,17 +143,27 @@ export function reserveGeocode(
     location,
     sources: { geocode },
   } = home;
+  const legacyRomanization =
+    needRoman &&
+    geocode.value !== null &&
+    !geocode.value.romanLabel &&
+    geocode.romanization !== "current";
+  // Only a completed pre-fix cache may bypass its original backoff once.
+  const firstLegacyRefresh =
+    legacyRomanization &&
+    geocode.romanization === undefined &&
+    geocode.ticket === null;
   if (
     !location ||
     location.label ||
     !isCurrentLocation(location, now) ||
-    geocode.nextAttemptAt > now ||
-    (isFresh(geocode, "geocode", now) &&
-      (!needRoman || geocode.value?.romanLabel !== undefined))
+    (!firstLegacyRefresh && geocode.nextAttemptAt > now) ||
+    (isFresh(geocode, "geocode", now) && !legacyRomanization)
   )
     return null;
 
   const ticket = crypto.randomUUID();
+  geocode.romanization ??= "reserved";
   geocode.ticket = ticket;
   geocode.nextAttemptAt = now + 30 * minute;
   return ticket;
@@ -256,9 +268,11 @@ function finish<T>(
 }
 
 export function finishSources(home: Home, now: number, updates: SourceUpdates) {
+  const geocode = finish(home.sources.geocode, now, updates.geocode);
+  if (geocode) home.sources.geocode.romanization = "current";
   return [
     finish(home.sources.weather, now, updates.weather),
     finish(home.sources.cycrio, now, updates.cycrio),
-    finish(home.sources.geocode, now, updates.geocode),
+    geocode,
   ].some(Boolean);
 }
