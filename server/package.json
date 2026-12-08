@@ -30,6 +30,7 @@
   "dependencies": {
     "@cloudflare/playwright": "1.4.0",
     "hono": "4.13.23",
-    "jose": "6.2.19"
+    "jose": "6.2.19",
+    "wanakana": "5.3.1"
   }
 }

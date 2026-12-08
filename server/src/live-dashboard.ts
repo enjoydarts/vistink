@@ -3,6 +3,7 @@ import { jstDate } from "./jst.ts";
 import type { Location } from "./location.ts";
 import { emptyMarketView } from "./market.ts";
 import { getUpcoming, type CycrioConfig } from "./providers/cycrio.ts";
+import type { MunicipalityDetails } from "./providers/heartrails.ts";
 import { ProviderResponseError, type FetchJson } from "./providers/json.ts";
 import {
   getLogo,
@@ -34,7 +35,7 @@ export interface LiveSources {
   };
   openMeteoEnabled: boolean;
   market?(): Promise<MarketView>;
-  reverseGeocode?(location: Location): Promise<string | null>;
+  reverseGeocode?(location: Location): Promise<MunicipalityDetails | null>;
   cycrio?: CycrioConfig;
   logos: LogoCache;
   normalizeLogo: NormalizeLogo;
@@ -84,7 +85,7 @@ export async function liveDashboard(
     tickets.geocode && home.location
       ? services
           .reverseGeocode?.(home.location)
-          .then((label) => ({ label }))
+          .then((value) => value ?? { label: null, romanLabel: null })
           .catch(() => undefined)
       : undefined,
     tickets.cycrio && cycrio

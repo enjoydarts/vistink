@@ -5,13 +5,14 @@ import {
   type LocationResult,
   type LocationUpdate,
 } from "../location.ts";
+import type { MunicipalityDetails } from "../providers/heartrails.ts";
 import type { WeatherData } from "../providers/open-meteo.ts";
 import type { Renewal, Section } from "../render/model.ts";
 
 interface Sources {
   weather: WeatherData;
   cycrio: Renewal[];
-  geocode: { label: string | null };
+  geocode: MunicipalityDetails;
 }
 
 type Source = keyof Sources;
@@ -131,6 +132,74 @@ export function locationLabel(home: Home, now: number, geocode: boolean) {
   );
 }
 
+export function reserveGeocode(
+  home: Home,
+  now: number,
+  needRoman = false,
+): string | null {
+  const {
+    location,
+    sources: { geocode },
+  } = home;
+  if (
+    !location ||
+    location.label ||
+    !isCurrentLocation(location, now) ||
+    geocode.nextAttemptAt > now ||
+    (isFresh(geocode, "geocode", now) &&
+      (!needRoman || geocode.value?.romanLabel !== undefined))
+  )
+    return null;
+
+  const ticket = crypto.randomUUID();
+  geocode.ticket = ticket;
+  geocode.nextAttemptAt = now + 30 * minute;
+  return ticket;
+}
+
+function syncLocationLabel(home: Home, now: number, enabled: boolean) {
+  const location = home.location;
+  if (
+    !location ||
+    location.label ||
+    !enabled ||
+    !isCurrentLocation(location, now)
+  )
+    return location;
+  const cached = presentCache(home.sources.geocode, "geocode", now);
+  return cached.status === "ready" && cached.items.romanLabel
+    ? { ...location, label: cached.items.romanLabel }
+    : location;
+}
+
+export async function readLocationForSync(
+  storage: {
+    read(): Home;
+    reserve(): string | null;
+    finish(ticket: string, value: MunicipalityDetails): Home;
+  },
+  now: number,
+  geocode?: (location: Location) => Promise<MunicipalityDetails | null>,
+): Promise<Location | null> {
+  const home = storage.read();
+  const location = syncLocationLabel(home, now, !!geocode);
+  if (!location || location.label || !geocode) return location;
+  const ticket = storage.reserve();
+  if (!ticket) return location;
+
+  let result: MunicipalityDetails | null;
+  try {
+    result = await geocode(location);
+  } catch {
+    return syncLocationLabel(storage.read(), now, true);
+  }
+  return syncLocationLabel(
+    storage.finish(ticket, result ?? { label: null, romanLabel: null }),
+    now,
+    true,
+  );
+}
+
 export function reserveSources(
   home: Home,
   now: number,
@@ -150,20 +219,24 @@ export function reserveSources(
       slot.value = null;
       dirty = true;
     }
+    if (!enabled[kind]) continue;
+    if (kind === "geocode") {
+      const ticket = reserveGeocode(home, now);
+      if (ticket) {
+        tickets.geocode = ticket;
+        dirty = true;
+      }
+      continue;
+    }
     if (
-      !enabled[kind] ||
       (kind === "weather" && !home.location) ||
-      (kind === "geocode" &&
-        (!home.location ||
-          home.location.label ||
-          !isCurrentLocation(home.location, now))) ||
       isFresh(slot, kind, now) ||
       slot.nextAttemptAt > now
     )
       continue;
     const ticket = crypto.randomUUID();
     slot.ticket = ticket;
-    slot.nextAttemptAt = now + (kind === "geocode" ? 30 * minute : retry);
+    slot.nextAttemptAt = now + retry;
     tickets[kind] = ticket;
     dirty = true;
   }

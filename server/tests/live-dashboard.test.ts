@@ -155,7 +155,7 @@ test("a fresh unnamed location gets a cached municipality without rasterized cre
     lookups++;
     assert.equal(location.latitude, 35);
     assert.equal(location.longitude, 140);
-    return "サンプル市";
+    return { label: "サンプル市", romanLabel: "Sample" };
   };
   const view = await liveDashboard(services, telemetry, new Date(start + 1));
   assert.equal(view.location, "サンプル市");
@@ -178,13 +178,13 @@ test("an intervening move discards the previous municipality and its in-flight r
   const { state, services } = memory();
   renewLocation(state, { latitude: 35, longitude: 140, observedAt: start });
   services.reverseGeocode = async ({ latitude }) => {
-    if (latitude === 36) return "新しい市";
+    if (latitude === 36) return { label: "新しい市" };
     renewLocation(state, {
       latitude: 36,
       longitude: 141,
       observedAt: start + 1,
     });
-    return "以前の市";
+    return { label: "以前の市" };
   };
   const at = (millis: number) =>
     liveDashboard(services, telemetry, new Date(millis));
@@ -197,7 +197,7 @@ test("automatic place names preserve manual overrides and old-location handling"
   let lookups = 0;
   services.reverseGeocode = async () => {
     lookups++;
-    return "サンプル市";
+    return { label: "サンプル市", romanLabel: "Sample" };
   };
   const coordinates = { latitude: 35, longitude: 140 };
   const at = (millis: number) =>

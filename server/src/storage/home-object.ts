@@ -1,7 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
 import { isCurrentLocation, type LocationUpdate } from "../location.ts";
 import { defaultPageConfig, type PageConfig, type PageId } from "../pages.ts";
-import { getMunicipality } from "../providers/heartrails.ts";
+import {
+  getMunicipality,
+  getMunicipalityDetails,
+} from "../providers/heartrails.ts";
 import {
   getSurfaceWeatherMap,
   getWeatherOverview,
@@ -14,7 +17,9 @@ import {
   finishSources,
   locationLabel,
   presentCache,
+  readLocationForSync,
   renewLocation,
+  reserveGeocode,
   reserveSources,
   type Home,
   type SourceUpdates,
@@ -61,6 +66,29 @@ export class HomeObject extends DurableObject<VistinkWorkerEnv> {
 
   savedLocation() {
     return this.load().location;
+  }
+
+  syncLocation(now: number, geocode: boolean) {
+    return readLocationForSync(
+      {
+        read: () => this.load(),
+        reserve: () => {
+          const home = this.load();
+          const ticket = reserveGeocode(home, now, true);
+          if (ticket) this.save(home);
+          return ticket;
+        },
+        finish: (ticket, value) =>
+          this.finish(now, { geocode: { ticket, value } }),
+      },
+      now,
+      geocode
+        ? (location) =>
+            getMunicipalityDetails(location, (url, init) =>
+              fetch(url, { ...init, signal: AbortSignal.timeout(2500) }),
+            )
+        : undefined,
+    );
   }
 
   locationObservedAt(): number | null {

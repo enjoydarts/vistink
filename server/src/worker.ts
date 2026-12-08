@@ -18,7 +18,7 @@ import { emptyMarketView, type MarketId } from "./market.ts";
 import type { FirmwareAssets } from "./ota.ts";
 import { marketPageId } from "./pages.ts";
 import { historyWindow } from "./providers/eodhd.ts";
-import { getMunicipality } from "./providers/heartrails.ts";
+import { getMunicipalityDetails } from "./providers/heartrails.ts";
 import { maxLogoPngBytes, type CachedLogo } from "./providers/logos.ts";
 import type { FetchJson } from "./providers/json.ts";
 import { frameApp } from "./routes/frame.ts";
@@ -284,7 +284,8 @@ export default {
             home,
             fetcher: fetchWithinDeadline,
             reverseGeocode: reverseGeocodingEnabled
-              ? (location) => getMunicipality(location, fetchWithinDeadline)
+              ? (location) =>
+                  getMunicipalityDetails(location, fetchWithinDeadline)
               : undefined,
             openMeteoEnabled,
             market: readMarket
@@ -352,7 +353,8 @@ export default {
               tokenHash: locationReadTokenHash,
               allowed: async () =>
                 (await locationLimit.limit({ key: "home-read" })).success,
-              read: () => home.savedLocation(),
+              read: () =>
+                home.syncLocation(Date.now(), reverseGeocodingEnabled),
             }
           : undefined,
       render: (html) =>
