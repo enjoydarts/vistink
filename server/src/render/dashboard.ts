@@ -77,8 +77,9 @@ h1 { font-size: 27px; white-space: nowrap; }
 .weather-card.sun svg path { stroke: #fff; stroke-width: 3px; }
 .weather-card.rain svg [fill="#0000c0"] { fill: #fff; }
 .weather-card.rain svg [stroke="#0000c0"] { stroke: #fff; }
-.weather-card > svg { position: absolute; top: 10px; left: 5px; width: 107px; height: 107px; }
-.outside { position: absolute; left: 109px; top: 5px; width: 172px; font-size: 82px; line-height: 104px; font-weight: 700; white-space: nowrap; }
+.weather-card > svg, .outside { position: absolute; top: 50%; translate: 0 -50%; }
+.weather-card > svg { left: 5px; width: 107px; height: 107px; }
+.outside { left: 109px; width: 172px; font-size: 82px; line-height: 104px; font-weight: 700; text-align: center; white-space: nowrap; }
 .outside.compact { font-size: 58px; }
 .weather { position: absolute; left: 284px; top: 5px; right: 16px; }
 .conditions { height: 32px; display: flex; gap: 5px; align-items: baseline; font-size: 24px; font-weight: 700; line-height: 32px; }

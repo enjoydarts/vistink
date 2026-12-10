@@ -309,6 +309,47 @@ test("USD/JPY shows two decimals and any daily or stale note in its blue strip",
   }
 });
 
+test("weather elements are vertically centered and outdoor temperature is centered in its space", async () => {
+  const browser = await openChromium();
+  try {
+    const page = await browser.newPage({
+      viewport: { width: 800, height: 480 },
+    });
+    for (const [name, fixture] of Object.entries({ demo, stress })) {
+      await page.setContent(dashboardHtml(fixture, font));
+      const offsets = await page
+        .locator(".weather-card")
+        .evaluate(async (card) => {
+          await document.fonts.ready;
+          const centerX = (box: DOMRect) => box.left + box.width / 2;
+          const centerY = (box: DOMRect) => box.top + box.height / 2;
+          const cardCenter = centerY(card.getBoundingClientRect());
+          const icon = card.querySelector("svg")!.getBoundingClientRect();
+          const details = card
+            .querySelector(".weather")!
+            .getBoundingClientRect();
+          const outside = card.querySelector("[data-field=outside]")!;
+          const temperature = outside.getBoundingClientRect();
+          const text = document.createRange();
+          text.selectNodeContents(outside);
+          return {
+            iconY: centerY(icon) - cardCenter,
+            temperatureY: centerY(temperature) - cardCenter,
+            detailsY: centerY(details) - cardCenter,
+            temperatureTextX:
+              centerX(text.getBoundingClientRect()) - centerX(temperature),
+          };
+        });
+      assert.ok(
+        Object.values(offsets).every((offset) => Math.abs(offset) <= 1),
+        `${name} weather center offsets in pixels: ${JSON.stringify(offsets)}`,
+      );
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
 test("daily extremes stay prominent and all weather readings fit", async () => {
   assert.ok("items" in stress.weather);
   const browser = await openChromium();
