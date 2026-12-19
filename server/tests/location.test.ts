@@ -148,9 +148,11 @@ test("the saved location read requires an independent token and returns only the
   const deviceToken = "a".repeat(43);
   const writerToken = "b".repeat(43);
   const readerToken = "c".repeat(43);
+  const pixovueReaderToken = "e".repeat(43);
   const deviceHash = await sha256(deviceToken);
   const writerHash = await sha256(writerToken);
   const readerHash = await sha256(readerToken);
+  const pixovueReaderHash = await sha256(pixovueReaderToken);
   let stored = { ...location, label: null as string | null };
   let reads = 0;
   let allowed = true;
@@ -172,6 +174,7 @@ test("the saved location read requires an independent token and returns only the
   };
   const readService = {
     tokenHash: readerHash,
+    additionalTokenHash: pixovueReaderHash,
     allowed: async () => allowed,
     read: async () => {
       reads++;
@@ -221,6 +224,7 @@ test("the saved location read requires an independent token and returns only the
     observedAt: new Date(stored.observedAt).toISOString(),
   });
   assert.equal(reads, 2);
+  assert.equal((await call(pixovueReaderToken)).status, 200);
 
   services.locationRead.read = async () => null;
   const missing = await call(readerToken);

@@ -37,6 +37,7 @@ export { MarketObject } from "./storage/market-object.ts";
 type WorkerEnv = VistinkWorkerEnv & {
   VISTINK_FIRMWARE?: FirmwareAssets;
   VISTINK_LOCATION_READ_TOKEN_SHA256?: string;
+  VISTINK_PIXOVUE_LOCATION_READ_TOKEN_SHA256?: string;
   EODHD_API_TOKEN?: string;
 };
 
@@ -132,6 +133,8 @@ export default {
     const home = homeBinding?.getByName("home");
     const locationLimit = env.VISTINK_LOCATION_LIMIT;
     const locationReadTokenHash = env.VISTINK_LOCATION_READ_TOKEN_SHA256;
+    const pixovueLocationReadTokenHash =
+      env.VISTINK_PIXOVUE_LOCATION_READ_TOKEN_SHA256;
     const openMeteoEnabled = env.VISTINK_OPEN_METEO === "noncommercial";
     const reverseGeocodingEnabled =
       env.VISTINK_REVERSE_GEOCODER === "heartrails";
@@ -347,10 +350,21 @@ export default {
       locationRead:
         home &&
         locationLimit &&
-        locationReadTokenHash &&
-        hashPattern.test(locationReadTokenHash)
+        ((locationReadTokenHash && hashPattern.test(locationReadTokenHash)) ||
+          (pixovueLocationReadTokenHash &&
+            hashPattern.test(pixovueLocationReadTokenHash)))
           ? {
-              tokenHash: locationReadTokenHash,
+              tokenHash:
+                locationReadTokenHash && hashPattern.test(locationReadTokenHash)
+                  ? locationReadTokenHash
+                  : pixovueLocationReadTokenHash!,
+              additionalTokenHash:
+                locationReadTokenHash && hashPattern.test(locationReadTokenHash)
+                  ? pixovueLocationReadTokenHash &&
+                    hashPattern.test(pixovueLocationReadTokenHash)
+                    ? pixovueLocationReadTokenHash
+                    : undefined
+                  : undefined,
               allowed: async () =>
                 (await locationLimit.limit({ key: "home-read" })).success,
               read: () =>

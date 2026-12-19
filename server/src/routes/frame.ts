@@ -82,6 +82,7 @@ export interface FrameServices {
   };
   locationRead?: {
     tokenHash: string;
+    additionalTokenHash?: string;
     allowed(): Promise<boolean>;
     read(): Promise<Location | null>;
   };
@@ -222,14 +223,22 @@ frameApp.get("/v1/location", async (context) => {
   const service = context.env.locationRead;
   if (!service) return context.notFound();
   try {
-    if (
-      service.tokenHash === context.env.location?.tokenHash ||
-      !(await authorizeLocation(
-        context.req.header("authorization") ?? null,
-        service.tokenHash,
-        context.env.deviceTokens,
-      ))
-    ) {
+    const authorization = context.req.header("authorization") ?? null;
+    const writerHash = context.env.location?.tokenHash;
+    const validReadToken = await Promise.all(
+      [service.tokenHash, service.additionalTokenHash]
+        .filter((tokenHash): tokenHash is string => !!tokenHash)
+        .map(
+          async (tokenHash) =>
+            tokenHash !== writerHash &&
+            (await authorizeLocation(
+              authorization,
+              tokenHash,
+              context.env.deviceTokens,
+            )),
+        ),
+    ).then((results) => results.some(Boolean));
+    if (!validReadToken) {
       context.header("WWW-Authenticate", "Bearer");
       return context.json({ error: "authentication_required" }, 401);
     }
