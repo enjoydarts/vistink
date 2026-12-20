@@ -1,3 +1,4 @@
+import { registeredDeviceIds } from "./auth/device.ts";
 import { fixtureDashboard } from "../fixtures/frame.ts";
 import { fixtureMarketDetail } from "../fixtures/market-detail.ts";
 import { fixtureWeatherOutlook } from "../fixtures/weather-outlook.ts";
@@ -38,6 +39,8 @@ type WorkerEnv = VistinkWorkerEnv & {
   VISTINK_FIRMWARE?: FirmwareAssets;
   VISTINK_LOCATION_READ_TOKEN_SHA256?: string;
   VISTINK_PIXOVUE_LOCATION_READ_TOKEN_SHA256?: string;
+  VISTINK_AMBIENT_READ_TOKEN_SHA256?: string;
+  VISTINK_AMBIENT_DEVICE_ID?: string;
   EODHD_API_TOKEN?: string;
 };
 
@@ -135,6 +138,17 @@ export default {
     const locationReadTokenHash = env.VISTINK_LOCATION_READ_TOKEN_SHA256;
     const pixovueLocationReadTokenHash =
       env.VISTINK_PIXOVUE_LOCATION_READ_TOKEN_SHA256;
+    const ambientTokenHash = env.VISTINK_AMBIENT_READ_TOKEN_SHA256;
+    const devices = registeredDeviceIds(env.VISTINK_DEVICE_TOKEN_SHA256S);
+    const ambientId =
+      env.VISTINK_AMBIENT_DEVICE_ID &&
+      devices.includes(env.VISTINK_AMBIENT_DEVICE_ID)
+        ? env.VISTINK_AMBIENT_DEVICE_ID
+        : devices.length === 1 && !env.VISTINK_AMBIENT_DEVICE_ID
+          ? devices[0]
+          : undefined;
+    const ambientEnabled =
+      ambientTokenHash && hashPattern.test(ambientTokenHash);
     const openMeteoEnabled = env.VISTINK_OPEN_METEO === "noncommercial";
     const reverseGeocodingEnabled =
       env.VISTINK_REVERSE_GEOCODER === "heartrails";
@@ -347,17 +361,42 @@ export default {
               write: (update) => home.updateLocation(update),
             }
           : undefined,
+      recordAmbient:
+        home && ambientEnabled && ambientId
+          ? async (id, telemetry, now) => {
+              if (id === ambientId)
+                await home.recordAmbient(
+                  id,
+                  now,
+                  telemetry.temperature_c,
+                  telemetry.humidity_percent,
+                );
+            }
+          : undefined,
+      ambientRead:
+        home && locationLimit && ambientTokenHash && ambientEnabled && ambientId
+          ? {
+              tokenHash: ambientTokenHash,
+              allowed: async () =>
+                (await locationLimit.limit({ key: "ambient-read" })).success,
+              read: (now) => home.readAmbient(ambientId, now),
+            }
+          : undefined,
       locationRead:
         home &&
         locationLimit &&
         ((locationReadTokenHash && hashPattern.test(locationReadTokenHash)) ||
           (pixovueLocationReadTokenHash &&
-            hashPattern.test(pixovueLocationReadTokenHash)))
+            hashPattern.test(pixovueLocationReadTokenHash)) ||
+          ambientEnabled)
           ? {
               tokenHash:
                 locationReadTokenHash && hashPattern.test(locationReadTokenHash)
                   ? locationReadTokenHash
-                  : pixovueLocationReadTokenHash!,
+                  : pixovueLocationReadTokenHash &&
+                      hashPattern.test(pixovueLocationReadTokenHash)
+                    ? pixovueLocationReadTokenHash
+                    : ambientTokenHash!,
               additionalTokenHash:
                 locationReadTokenHash && hashPattern.test(locationReadTokenHash)
                   ? pixovueLocationReadTokenHash &&
@@ -365,6 +404,7 @@ export default {
                     ? pixovueLocationReadTokenHash
                     : undefined
                   : undefined,
+              ambientTokenHash: ambientEnabled ? ambientTokenHash : undefined,
               allowed: async () =>
                 (await locationLimit.limit({ key: "home-read" })).success,
               read: () =>

@@ -46,6 +46,13 @@ export interface StoredFrame {
   renderedAt?: string;
 }
 
+export interface AmbientReading {
+  temperatureC: number | null;
+  humidityPct: number | null;
+  observedAt: string;
+  history: { at: string; temperatureC: number | null }[];
+}
+
 export interface FrameServices {
   deviceTokens?: string;
   now(): Date;
@@ -80,9 +87,16 @@ export interface FrameServices {
     allowed(): Promise<boolean>;
     write(update: LocationUpdate): Promise<LocationResult>;
   };
+  ambientRead?: {
+    tokenHash: string;
+    allowed(): Promise<boolean>;
+    read(now: number): Promise<AmbientReading | null>;
+  };
+  recordAmbient?(id: string, telemetry: Telemetry, now: number): Promise<void>;
   locationRead?: {
     tokenHash: string;
     additionalTokenHash?: string;
+    ambientTokenHash?: string;
     allowed(): Promise<boolean>;
     read(): Promise<Location | null>;
   };
@@ -226,7 +240,7 @@ frameApp.get("/v1/location", async (context) => {
     const authorization = context.req.header("authorization") ?? null;
     const writerHash = context.env.location?.tokenHash;
     const validReadToken = await Promise.all(
-      [service.tokenHash, service.additionalTokenHash]
+      [service.tokenHash, service.additionalTokenHash, service.ambientTokenHash]
         .filter((tokenHash): tokenHash is string => !!tokenHash)
         .map(
           async (tokenHash) =>
@@ -254,6 +268,34 @@ frameApp.get("/v1/location", async (context) => {
       label: location.label,
       observedAt: new Date(location.observedAt).toISOString(),
     });
+  } catch {
+    return context.json({ error: "unavailable" }, 503);
+  }
+});
+
+frameApp.get("/v1/ambient", async (context) => {
+  if (!context.req.url.startsWith("https://"))
+    return context.json({ error: "https_required" }, 403);
+  const service = context.env.ambientRead;
+  if (!service) return context.notFound();
+  try {
+    if (
+      service.tokenHash === context.env.location?.tokenHash ||
+      !(await authorizeLocation(
+        context.req.header("authorization") ?? null,
+        service.tokenHash,
+        context.env.deviceTokens,
+      ))
+    ) {
+      context.header("WWW-Authenticate", "Bearer");
+      return context.json({ error: "authentication_required" }, 401);
+    }
+    if (!(await service.allowed())) {
+      context.header("Retry-After", "60");
+      return context.json({ error: "rate_limited" }, 429);
+    }
+    const reading = await service.read(context.env.now().getTime());
+    return reading ? context.json(reading) : context.notFound();
   } catch {
     return context.json({ error: "unavailable" }, 503);
   }
@@ -303,6 +345,11 @@ frameApp.post("/v1/devices/:id/frame", async (context) => {
     if (!telemetry) return context.json({ error: "invalid_telemetry" }, 422);
 
     const now = service.now();
+    // Sensor readings are measured by the device immediately before submission.
+    // The protocol has no device observation clock; the server receipt is used.
+    await service
+      .recordAmbient?.(id, telemetry, now.getTime())
+      .catch(() => undefined);
     const config =
       (!requested.legacy && (await service.pageConfig?.(id))) ||
       defaultPageConfig;
