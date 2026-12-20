@@ -31,6 +31,8 @@ import {
 
 const mapKey = "jma:latest-map";
 const overviewKey = "jma:overview";
+const ambientHistoryWindowMs = 6 * 60 * 60 * 1000;
+const ambientBucketMs = 15 * 60 * 1000;
 type MapEntry = WeatherSourceEntry<Omit<SurfaceWeatherMap, "pngBase64">>;
 type WeatherSelection = { revision: string; baseRevision?: string };
 
@@ -60,7 +62,7 @@ export class HomeObject extends DurableObject<VistinkWorkerEnv> {
     const sql = this.ctx.storage.sql;
     sql.exec(
       "DELETE FROM ambient_observations WHERE observed_at < ?",
-      now - 3600000,
+      now - ambientHistoryWindowMs,
     );
     sql.exec(
       `INSERT INTO ambient_observations (device_id, observed_at, temperature, humidity)
@@ -73,8 +75,10 @@ export class HomeObject extends DurableObject<VistinkWorkerEnv> {
     );
     sql.exec(
       `DELETE FROM ambient_observations WHERE device_id = ? AND observed_at NOT IN
-      (SELECT observed_at FROM ambient_observations WHERE device_id = ? ORDER BY observed_at DESC LIMIT 24)`,
+      (SELECT MAX(observed_at) FROM ambient_observations WHERE device_id = ?
+       GROUP BY CAST(observed_at / ? AS INTEGER) ORDER BY MAX(observed_at) DESC LIMIT 24)`,
       deviceId,
+      ambientBucketMs,
       deviceId,
     );
   }
