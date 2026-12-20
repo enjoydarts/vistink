@@ -1,4 +1,9 @@
 import { DurableObject } from "cloudflare:workers";
+import {
+  initializeAmbient,
+  recordAmbient,
+  readAmbient,
+} from "./ambient-history.ts";
 import { isCurrentLocation, type LocationUpdate } from "../location.ts";
 import { defaultPageConfig, type PageConfig, type PageId } from "../pages.ts";
 import {
@@ -31,6 +36,7 @@ import {
 
 const mapKey = "jma:latest-map";
 const overviewKey = "jma:overview";
+
 type MapEntry = WeatherSourceEntry<Omit<SurfaceWeatherMap, "pngBase64">>;
 type WeatherSelection = { revision: string; baseRevision?: string };
 
@@ -44,11 +50,7 @@ export class HomeObject extends DurableObject<VistinkWorkerEnv> {
     ctx.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL)",
     );
-    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS ambient_observations (
-        device_id TEXT NOT NULL, observed_at INTEGER NOT NULL,
-        temperature REAL, humidity REAL,
-        PRIMARY KEY(device_id, observed_at)
-      )`);
+    initializeAmbient(ctx.storage.sql);
   }
 
   recordAmbient(
@@ -57,54 +59,11 @@ export class HomeObject extends DurableObject<VistinkWorkerEnv> {
     temperature: number | null,
     humidity: number | null,
   ) {
-    const sql = this.ctx.storage.sql;
-    sql.exec(
-      "DELETE FROM ambient_observations WHERE observed_at < ?",
-      now - 3600000,
-    );
-    sql.exec(
-      `INSERT INTO ambient_observations (device_id, observed_at, temperature, humidity)
-      VALUES (?, ?, ?, ?) ON CONFLICT(device_id, observed_at) DO UPDATE SET
-      temperature=excluded.temperature, humidity=excluded.humidity`,
-      deviceId,
-      now,
-      temperature,
-      humidity,
-    );
-    sql.exec(
-      `DELETE FROM ambient_observations WHERE device_id = ? AND observed_at NOT IN
-      (SELECT observed_at FROM ambient_observations WHERE device_id = ? ORDER BY observed_at DESC LIMIT 24)`,
-      deviceId,
-      deviceId,
-    );
+    recordAmbient(this.ctx.storage.sql, deviceId, now, temperature, humidity);
   }
 
   readAmbient(deviceId: string, now: number) {
-    const rows = this.ctx.storage.sql
-      .exec<{
-        observed_at: number;
-        temperature: number | null;
-        humidity: number | null;
-      }>(
-        `SELECT observed_at, temperature, humidity FROM ambient_observations
-      WHERE device_id = ? AND observed_at BETWEEN ? AND ? ORDER BY observed_at DESC LIMIT 24`,
-        deviceId,
-        now - 3600000,
-        now,
-      )
-      .toArray();
-    const latest = rows[0];
-    if (!latest || (latest.temperature === null && latest.humidity === null))
-      return null;
-    return {
-      temperatureC: latest.temperature,
-      humidityPct: latest.humidity,
-      observedAt: new Date(latest.observed_at).toISOString(),
-      history: rows.reverse().map((row) => ({
-        at: new Date(row.observed_at).toISOString(),
-        temperatureC: row.temperature,
-      })),
-    };
+    return readAmbient(this.ctx.storage.sql, deviceId, now);
   }
 
   private load(): Home {
